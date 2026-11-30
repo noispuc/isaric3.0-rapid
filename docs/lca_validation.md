@@ -46,7 +46,7 @@ All changes on `feat/LCA-fixes` were designed to improve **diagnostic reporting,
 | **Random Seed** | `42` (`seed=42` for data generation; `random_seed=42` in `RAPID.create()`) |
 | **Reference `n_clusters` at `create()`** | `n_clusters=4` |
 | **Tested Class Enumeration Grid (`k`)** | `param_grid={"n_clusters": [1, 2, 3, 4]}` (plus non-consecutive `k = [1, 2, 4]` in unit tests) |
-| **Training Scenarios Compared** | Scenario A: `bootstrap=False`<br>Scenario B: `bootstrap=True, n_iterations=6` |
+| **Training Scenarios Compared** | Scenario A: `bootstrap=False`<br>Scenario B: `bootstrap=True, n_iterations=6` *(note: `n_iterations=6` is used strictly for fast, deterministic functional and regression validation; reliable inferential confidence intervals in empirical studies require larger bootstrap replication counts, e.g. `n_iterations >= 200`)* |
 | **Numerical Tolerance** | `1e-6` (`10^-6`) for floating-point metrics, weights, and probabilities; exact match for boolean flags |
 
 ### 2.2 Process-Isolated Before/After Comparison Methodology
@@ -131,19 +131,19 @@ Across all **77 evaluated metrics** for `k = 1, 2, 3, 4`:
 | :--- | :---: | :---: | :---: | :--- |
 | `tests/lca/test_lca_smoke.py` | **27** | 0 | 0 | `RAPID.create(model="lca")`, binary indicator validation, `fit(bootstrap=False)`, `grid_results`, diagnostics (`ave_pp`, `occ_ratios`), outcome crosstabs, plot rendering |
 | `tests/lca/test_lca_bootstrap.py` | **16** | 0 | 0 | `LCA-01` (LRT/BLRT in `grid_results`), `LCA-02` (`convergence_rate`), `LCA-04` (split IC & entropy plots), `LCA-05` (`k=1` in bootstrap CIs & plots), non-consecutive `k=[1, 2, 4]`, CI exception warning resilience, re-fit plot map cleanup |
-| `tests/lca/test_lca_summary_report_pending.py` | **36** | 0 | 0 | `LCA-03` (default plots & `plots=[]` persistence), `GEN-03` (LCA summary sections & `table_format`), `LCA-06` (`summary(k=N)`), `LCA-07` (multi-`k` exploration, 1x2 outcome chi-square guard, `compare` + `k` validation), `LCA-08` (`decide(k=N)` integration with `report()` and `save()`, re-fit invalidation) |
+| `tests/lca/test_lca_summary_report_pending.py` | **42** | 0 | 0 | `LCA-03` (default plots & `plots=[]` persistence), `GEN-03` (LCA summary sections & `table_format`), `LCA-06` (`summary(k=N)`), `LCA-07` (multi-`k` exploration, 1x2 outcome chi-square guard, `compare` + `k` validation), `LCA-08` (`decide(k=N)` integration with `report()` and `save()`, re-fit invalidation), Post-QA fixes (`QA Problems 1–7`: CI band contrast/labeling, package version transparency, OCC acronym expansion, and per-class PDF radar plots for `k=1, 3, 4, 10`) |
 | `tests/lca/test_lca_notebook_integration.py` | **3** | 0 | 0 | Validation notebook structure, absence of hardcoded paths, and end-to-end execution of `notebooks/validation/lca_development_local.ipynb` |
-| **Total** | **82** | **0** | **0** | **100% Pass Rate (`82 PASSED, 0 XFAIL, 0 FAILED`)** |
+| **Total** | **88** | **0** | **0** | **100% Pass Rate (`88 PASSED, 0 XFAIL, 0 FAILED`)** |
 
 ### 5.2 Commands to Reproduce Validation & Comparison
 
 Run from the repository root:
 
 ```bash
-# 1. Run the complete automated LCA test suite (82 tests)
+# 1. Run the complete automated LCA test suite (88 tests)
 pytest tests/lca -ra
 
-# 2. Run the fast unit/integration tests excluding the nbclient kernel test (81 tests)
+# 2. Run the fast unit/integration tests excluding the nbclient kernel test (87 tests)
 pytest tests/lca -k "not nbclient" -ra
 
 # 3. Reproduce the process-isolated Before (22b1a6d) vs After (current working tree) comparison
@@ -163,3 +163,8 @@ python scripts/lca/generate_baseline_artifacts.py
    - In `bootstrap_stepmix()`, if a bootstrap replication raises a runtime exception during fitting (rather than returning `converged_ = False`), the exception is caught and skipped via `continue`, which reduces the `n_valid` denominator used when computing `convergence_rate`. Per methodological review instructions, the statistical estimation algorithm was not altered automatically; this behavior is documented and covered by `test_lca_bootstrap_non_consecutive_k_and_convergence_failures` in `tests/lca/test_lca_bootstrap.py`.
 3. **Archive Deserialization Helper (`RAPID.load()`):**
    - `RAPID.save()` persists a `.rapid` ZIP archive containing `metadata.json` and `model.pkl` (serializing the selected `k` estimator when `decide(selected=True, k=N)` was called, or the reference estimator otherwise). While `.rapid` archives can be inspected and deserialized directly using Python's standard `zipfile`, `json`, and `pickle` modules, a `RAPID.load()` classmethod is not yet part of the `RAPID` base class contract.
+4. **Six-Replication Bootstrap Benchmark (`n_iterations=6`) & Parametric Bootstrap CI Interpretation:**
+   - The automated test suite and before/after benchmark use `n_iterations=6` strictly for fast, deterministic functional verification of the parametric bootstrap pipeline (`bootstrap_stepmix` + Efron's 95% bias-corrected percentile interval in `bootstrap_ci_stepmix`), not for inferential precision.
+   - Because parametric bootstrap resamples synthetic datasets from the fitted $k$-class model and refits each replicate by maximum likelihood, in-sample refitting optimism shifts information criteria downward (`LL` upward) for $k \ge 2$, and any order-statistic interval is bounded by the finite-sample range $[\min(\theta^*), \max(\theta^*)]$. Consequently, the observed sample point estimate ($\hat{\theta}$) is not guaranteed to lie inside the parametric bootstrap CI, especially at small replication counts ($B=6$). Plot titles, legends, and footnotes explicitly document this distinction.
+5. **Fit-Time Package Version Provenance:**
+   - Runtime dependency versions (`RAPID`, `Python`, `StepMix`, `scikit-learn`, `statsmodels`) are captured at model initialization and fit time (`_capture_core_runtime_versions(overwrite=True)`) and preserved without being overwritten during subsequent `report()` or `save()` calls (`overwrite=False`).

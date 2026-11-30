@@ -95,6 +95,7 @@ class RAPID(ABC):
         """
         self._state = self._STATE_CREATED
         self._libraries_used = {}
+        self._capture_core_runtime_versions()
         self._fit_at = None
         self._random_seed = 42      # default; subclasses podem sobrescrever
         self.model_id = None        # set by create() — auto-generated
@@ -175,12 +176,52 @@ class RAPID(ABC):
             library_name: Name of the library (e.g., "statsmodels", "scikit-learn").
         """
         import importlib.metadata
-        
+        import platform
+
+        norm_name = library_name.strip()
+        lower_name = norm_name.lower()
+        if lower_name == "python":
+            self._libraries_used["python"] = platform.python_version()
+            return
+        if lower_name in ("rapid", "isaric"):
+            import isaric
+            ver = getattr(isaric, "__version__", None)
+            if not ver:
+                try:
+                    ver = importlib.metadata.version("isaric")
+                except importlib.metadata.PackageNotFoundError:
+                    ver = "unknown"
+            self._libraries_used[norm_name] = str(ver)
+            return
+
         try:
-            version = importlib.metadata.version(library_name)
-            self._libraries_used[library_name] = version
+            version = importlib.metadata.version(norm_name)
+            self._libraries_used[norm_name] = version
         except importlib.metadata.PackageNotFoundError:
-            self._libraries_used[library_name] = "not_installed" 
+            self._libraries_used[norm_name] = "not_installed"
+
+    def _capture_core_runtime_versions(self, overwrite: bool = True) -> Dict[str, str]:
+        """
+        Capture and register actual runtime versions of RAPID, Python, and key analytical dependencies.
+
+        Args:
+            overwrite: If True (used at initialization and fit time), refreshes all core
+                package versions from the active runtime environment. If False (used at
+                report and save time), preserves versions already recorded at fit time and
+                only populates keys that were not previously captured.
+        """
+        for pkg in (
+            "rapid",
+            "python",
+            "stepmix",
+            "scikit-learn",
+            "statsmodels",
+            "pandas",
+            "numpy",
+        ):
+            if overwrite or pkg not in self._libraries_used:
+                self._register_library(pkg)
+        return dict(self._libraries_used)
 
     @staticmethod
     def _apply_balancing(
@@ -573,6 +614,12 @@ class RAPID(ABC):
 
                 # ── Execution context ─────────────────────────────────────
                 story.append(Paragraph("Execution Context", s_h2))
+                env_versions = (
+                    model._capture_core_runtime_versions(overwrite=False)
+                    if hasattr(model, "_capture_core_runtime_versions")
+                    and callable(model._capture_core_runtime_versions)
+                    else dict(getattr(model, "_libraries_used", {}))
+                )
                 ctx = [["Parameter", "Value"]]
                 ctx.append(["model_id",    str(model.model_id)])
                 ctx.append(["fit_at",      str(getattr(model, '_fit_at', 'Unknown'))])
@@ -591,6 +638,26 @@ class RAPID(ABC):
                         else f"None (using Reference k={report_sol['ref_k']})",
                     ])
                     ctx.append(["decision_status", str(report_sol["decision_status"])])
+                ctx.append([
+                    "RAPID version",
+                    str(env_versions.get("rapid", getattr(isaric, "__version__", "unknown"))),
+                ])
+                ctx.append([
+                    "Python version",
+                    str(env_versions.get("python", "unknown")),
+                ])
+                ctx.append([
+                    "StepMix version",
+                    str(env_versions.get("stepmix", "not_installed")),
+                ])
+                ctx.append([
+                    "scikit-learn version",
+                    str(env_versions.get("scikit-learn", "not_installed")),
+                ])
+                ctx.append([
+                    "statsmodels version",
+                    str(env_versions.get("statsmodels", "not_installed")),
+                ])
                 t = Table(ctx, colWidths=[2.5*inch, 3.5*inch])
                 t.setStyle(_tbl_style())
                 story.append(t)
@@ -729,6 +796,12 @@ class RAPID(ABC):
                                 s_body,
                             ))
                             story.append(t)
+                            if "OCC" in prev_df.columns:
+                                story.append(Paragraph(
+                                    "AvePP = Average Posterior Probability; "
+                                    "OCC = Odds of Correct Classification (OCC).",
+                                    s_note,
+                                ))
                             story.append(Spacer(1, 0.1*inch))
                         else:
                             weights = model.fitted_model.weights_
@@ -928,7 +1001,12 @@ class RAPID(ABC):
                             import matplotlib
                             matplotlib.use('Agg')
                             import matplotlib.pyplot as plt
-                            if hasattr(model, '_render_report_plot') and callable(model._render_report_plot):
+                            if hasattr(model, '_render_pdf_report_plot') and callable(model._render_pdf_report_plot):
+                                fig = model._render_pdf_report_plot(
+                                    plot_name,
+                                    solution=report_sol,
+                                )
+                            elif hasattr(model, '_render_report_plot') and callable(model._render_report_plot):
                                 fig = model._render_report_plot(
                                     plot_name,
                                     backend="matplotlib",
@@ -946,12 +1024,19 @@ class RAPID(ABC):
                                 )
                                 f.savefig(png, bbox_inches='tight', dpi=150)
                                 plt.close(f)
-                                img_w = PAGE_W - 2*inch
-                                story.append(Image(
+                                if plot_name == "radar_plot" and len(figs) >= 1:
+                                    img_w = 4.3 * inch
+                                    img_h = 3.5 * inch
+                                else:
+                                    img_w = PAGE_W - 2*inch
+                                    img_h = img_w * 0.6
+                                img_flowable = Image(
                                     png,
                                     width=img_w,
-                                    height=img_w * 0.6
-                                ))
+                                    height=img_h,
+                                )
+                                img_flowable.hAlign = 'CENTER'
+                                story.append(img_flowable)
                                 story.append(Spacer(1, 0.1*inch))
                         except Exception as e:
                             story.append(Paragraph(
@@ -1295,6 +1380,7 @@ class RAPID(ABC):
         from sklearn.model_selection import train_test_split as _sklearn_split
 
         # ── Store params & invalidate stale decision/display state ────────
+        self._capture_core_runtime_versions(overwrite=True)
         self._displayed_plots = None
         self._decision        = None
         self._bootstrap      = bootstrap
@@ -1815,13 +1901,16 @@ class RAPID(ABC):
             else self.metrics
         )
 
+        env_versions = self._capture_core_runtime_versions(overwrite=False)
+
         metadata = {
             "model_id":        self.model_id,
             "model_name":      self.model_type,
             "model_type":      self.model_type,
             "created_at":      datetime.now().isoformat(),
             "fit_at":          self._fit_at,
-            "rapid_version":   isaric.__version__,
+            "rapid_version":   env_versions.get("rapid", isaric.__version__),
+            "python_version":  env_versions.get("python", "unknown"),
             "library_versions": self._libraries_used,
             "key_metrics":     metrics_to_save,
             "validation_log":  validation_log_serialisable,

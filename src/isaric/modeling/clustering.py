@@ -798,6 +798,11 @@ class LCA(RAPID):
         )
 
         # ============ MODEL INFO ============
+        if hasattr(self, "_capture_core_runtime_versions") and callable(self._capture_core_runtime_versions):
+            pkg_versions = self._capture_core_runtime_versions(overwrite=False)
+        else:
+            pkg_versions = dict(getattr(self, "_libraries_used", {}))
+
         effective_boot = bool(getattr(self, '_bootstrap', False))
         effective_n_iter = (
             getattr(self, '_effective_n_iterations', self._LCA_DEFAULT_N_ITERATIONS)
@@ -818,6 +823,10 @@ class LCA(RAPID):
                 "none (complete-case preprocessing required from caller; "
                 "stepmix measurement='bernoulli' rejects NaN)"
             ),
+            "package_versions": {
+                k: pkg_versions.get(k, "not_installed")
+                for k in ["rapid", "python", "stepmix", "scikit-learn", "statsmodels"]
+            },
             "parameters": {
                 "measurement": getattr(self.fitted_model, 'measurement', 'bernoulli'),
                 "n_init": getattr(self, '_n_init', 5),
@@ -1609,6 +1618,54 @@ class LCA(RAPID):
             return plot_fn(backend=backend, k=sol["k"], mode="selected")
         return plot_fn(backend=backend)
 
+    def _render_pdf_radar_plots(
+        self,
+        solution: Optional[dict] = None,
+    ) -> list:
+        """
+        Generate separate static Matplotlib radar plots for each latent class in PDF reports (QA Problem 7).
+
+        Uses the already-resolved report solution (selected k or reference k) without
+        modifying selected-k resolution rules or interactive summary() radar plots.
+        """
+        from isaric.visualization.heatmaps import lca_individual_radar_plots
+
+        sol = solution if solution is not None else self._resolve_report_solution()
+        model_k = sol.get("model")
+        prevalences = (
+            [float(w) for w in np.asarray(model_k.weights_).ravel()]
+            if model_k is not None and hasattr(model_k, "weights_")
+            else None
+        )
+        return lca_individual_radar_plots(
+            class_profiles=sol["profiles_df"],
+            solution_label=sol["label_tag"],
+            class_names=sol["class_names"],
+            prevalences=prevalences,
+        )
+
+    def _render_pdf_report_plot(
+        self,
+        plot_name: str,
+        solution: Optional[dict] = None,
+    ):
+        """
+        Render a registered plot specifically for static PDF report generation.
+
+        For 'radar_plot', returns a list of k individual class radar figures
+        (one per latent class) for readability across any k (e.g. k=1, 3, 4, 10).
+        For all other plots, delegates to _render_report_plot(..., backend='matplotlib').
+        """
+        if plot_name not in self.plots_map:
+            raise ValueError(f"Unknown plot: {plot_name}")
+        if plot_name == "radar_plot":
+            return self._render_pdf_radar_plots(solution=solution)
+        return self._render_report_plot(
+            plot_name,
+            backend="matplotlib",
+            solution=solution,
+        )
+
     def _compute_outcome_for_solution(
         self,
         model_k: StepMix,
@@ -1917,6 +1974,11 @@ class LCA(RAPID):
             ]
             grid_display = grid_display[short_grid_cols]
         print(grid_display.to_string(index=False))
+        if "occ_k_min" in grid_display.columns:
+            print(
+                "  Note: ave_pp_min = minimum Average Posterior Probability; "
+                "occ_k_min = minimum Odds of Correct Classification (OCC)"
+            )
         print()
 
     def _print_lca_convergence_section(
@@ -2016,6 +2078,11 @@ class LCA(RAPID):
         if prevalence_df is not None:
             print(f"--- {mode_prefix} Class Prevalence & Diagnostics (k={target_k}) ---")
             print(prevalence_df.to_string(index=False))
+            if "OCC" in prevalence_df.columns:
+                print(
+                    "  Note: AvePP = Average Posterior Probability; "
+                    "OCC = Odds of Correct Classification (OCC)"
+                )
             print()
 
         # E3. Item-Response Probabilities (Class Profiles)

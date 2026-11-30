@@ -234,6 +234,104 @@ def lca_radar_plot(
     else:
         raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
 
+
+def lca_individual_radar_plots(
+    class_profiles: pd.DataFrame,
+    solution_label: Optional[str] = None,
+    colors: Optional[List[str]] = None,
+    class_names: Optional[List[str]] = None,
+    prevalences: Optional[List[float]] = None,
+    height: int = 460,
+    width: int = 560,
+) -> List[plt.Figure]:
+    """
+    Generate separate static Matplotlib radar plots for each latent class (QA Problem 7).
+
+    Used in static PDF reports so that multi-class LCA solutions (including large k,
+    such as k=10) are rendered as one clearly labeled radar plot per class on a
+    consistent [0, 1] radial scale with identical indicator ordering.
+
+    Args:
+        class_profiles: DataFrame of shape (n_classes, n_features) with probabilities in [0, 1].
+        solution_label: Human-readable solution tag (e.g., 'Reference k=4' or 'Selected k=3').
+        colors: Optional list of hex colors per class.
+        class_names: Optional display names for each class.
+        prevalences: Optional list of class proportions in [0, 1].
+        height: Figure height in pixels per class radar figure.
+        width: Figure width in pixels per class radar figure.
+
+    Returns:
+        List of Matplotlib Figure objects (one Figure per latent class).
+    """
+    features = class_profiles.columns.tolist()
+    n_features = len(features)
+    n_classes = len(class_profiles)
+
+    if colors is None:
+        colors = [
+            '#2a9d8f', '#e76f51', '#264653', '#d97706', '#d95f02',
+            '#8a5a44', '#1d3557', '#457b9d', '#e63946', '#06d6a0',
+        ]
+
+    if class_names is not None:
+        if len(class_names) != n_classes:
+            raise ValueError(
+                f"class_names has length {len(class_names)}, "
+                f"but there are {n_classes} classes."
+            )
+        labels = [str(c) for c in class_names]
+    else:
+        labels = [str(idx) for idx in class_profiles.index]
+
+    angles = np.linspace(0, 2 * np.pi, n_features, endpoint=False).tolist()
+    angles += angles[:1]
+
+    sol_tag = solution_label if solution_label else f"k={n_classes}"
+    figures: List[plt.Figure] = []
+
+    for i, (_, row) in enumerate(class_profiles.iterrows()):
+        color = colors[i % len(colors)]
+        label_str = labels[i]
+        values = [float(v) for v in row.values.tolist()] + [float(row.values[0])]
+
+        fig, ax = plt.subplots(
+            figsize=(width / 100, height / 100),
+            subplot_kw=dict(polar=True),
+        )
+        ax.plot(
+            angles,
+            values,
+            'o-',
+            linewidth=2.2,
+            markersize=5.5,
+            color=color,
+            label=f"{label_str} (k={n_classes})",
+        )
+        ax.fill(angles, values, alpha=0.28, color=color)
+
+        ax.set_xticks(angles[:-1])
+        ax.set_xticklabels(features, fontsize=8)
+        ax.tick_params(axis='x', pad=10)
+        ax.set_ylim(0.0, 1.0)
+        ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+        ax.set_yticklabels(["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"], fontsize=7, color="#444444")
+
+        prev_suffix = ""
+        if prevalences is not None and i < len(prevalences) and pd.notna(prevalences[i]):
+            prev_suffix = f" | Prevalence: {float(prevalences[i]) * 100.0:.1f}%"
+
+        fig_title = (
+            f"LCA Class Profile (Radar) — {label_str}\n"
+            f"(Class {i + 1} of k={n_classes}, {sol_tag}{prev_suffix})"
+        )
+        ax.set_title(fig_title, fontsize=9.5, fontweight="bold", pad=18)
+        ax.legend(loc='upper right', bbox_to_anchor=(1.30, 1.12), fontsize=8)
+
+        fig.tight_layout()
+        figures.append(fig)
+
+    return figures
+
 def pairplot(
     data: pd.DataFrame,
     variables: Optional[List[str]] = None,

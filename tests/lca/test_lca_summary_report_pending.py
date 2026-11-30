@@ -527,7 +527,8 @@ def test_report_preserves_explicit_empty_plots_and_legacy_no_summary(
     paragraphs_legacy = [f.getPlainText() for f in story_legacy if isinstance(f, Paragraph)]
     images_legacy = [f for f in story_legacy if isinstance(f, Image)]
     assert "Figures" in paragraphs_legacy
-    assert len(images_legacy) == len(m_legacy.plots_map)
+    expected_pdf_images = (len(m_legacy.plots_map) - 1) + int(m_legacy.fitted_model.n_components)
+    assert len(images_legacy) == expected_pdf_images
 
 
 def test_lca_missing_data_metadata_and_stepmix_nan_behavior(
@@ -1891,3 +1892,335 @@ def test_lca08_multi_model_report_save_persistence_and_no_recalculation(
 
     # Restore model_bootstrap._decision to None so session fixture stays clean
     model_bootstrap._decision = None
+
+
+# ============================================================================
+# POST-QA REGRESSION TESTS (QA PROBLEMS 1–7)
+# ============================================================================
+
+
+def test_post_qa_bootstrap_ci_visibility_labeling_and_alignment(
+    model_bootstrap,
+):
+    """
+    QA Problems 1, 2, 3:
+    - Improved visual contrast of bootstrap CI bands (opacity/alpha >= 0.25 and dashed boundaries).
+    - Explicit labeling of 'Parametric Bootstrap', '95% Confidence Interval', metric names,
+      and interpretation of observed point estimate vs confidence interval in IC and both Entropy panels.
+    - Exact statistical alignment of point estimates (theta_hat) with grid_results across k=1..4,
+      valid order-statistic bounds (ci_low <= ci_high), and preservation of point estimates even
+      when theta_hat lies outside [ci_low, ci_high].
+    """
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.collections import PolyCollection
+
+    ci_df = model_bootstrap.lrt_results["ci_bootstrap"]
+    grid_df = model_bootstrap.grid_results.set_index("n_clusters")
+
+    # 1. Statistical verification of ci_bootstrap vs grid_results (QA Problem 3)
+    for _, row in ci_df.iterrows():
+        k_val = int(row["n_clusters"])
+        metric = row["metric"]
+        theta_hat = float(row["theta_hat"])
+        ci_low = float(row["ci_low"])
+        ci_high = float(row["ci_high"])
+
+        assert ci_low <= ci_high + 1e-12, f"Invalid CI bounds for k={k_val}, metric={metric}"
+        assert np.isclose(theta_hat, float(grid_df.loc[k_val, metric]), rtol=1e-10, atol=1e-10)
+
+    # Confirm that cases where theta_hat lies outside [ci_low, ci_high] (e.g. k=3 BIC with B=6)
+    # are preserved without altering or hiding theta_hat
+    k3_bic = ci_df[(ci_df["n_clusters"] == 3) & (ci_df["metric"] == "BIC")].iloc[0]
+    assert k3_bic["theta_hat"] > k3_bic["ci_high"]
+
+    # 2. Information Criteria plot (Plotly & Matplotlib) — QA Problems 1 & 2
+    fig_ic_pl = model_bootstrap.plots_map["bootstrap_metrics_ic"](backend="plotly")
+    ic_title_pl = fig_ic_pl.layout.title.text
+    assert "Parametric Bootstrap" in ic_title_pl
+    assert "95% Confidence Interval" in ic_title_pl
+    assert "Information Criteria" in ic_title_pl
+    assert "Observed sample point estimate" in ic_title_pl
+    assert "95% Parametric Bootstrap CI" in fig_ic_pl.layout.legend.title.text
+
+    ci_band_traces_ic = [t for t in fig_ic_pl.data if getattr(t, "fill", None) == "toself"]
+    assert len(ci_band_traces_ic) == 4
+    for band_t in ci_band_traces_ic:
+        assert "0.3" in band_t.fillcolor
+        assert band_t.line.dash == "dash"
+        assert band_t.line.width >= 1.2
+
+    fig_ic_mpl = model_bootstrap.plots_map["bootstrap_metrics_ic"](backend="matplotlib")
+    ax_ic = fig_ic_mpl.axes[0]
+    assert "Parametric Bootstrap" in ax_ic.get_title()
+    assert "95% Confidence Interval" in ax_ic.get_title()
+    assert "Observed sample point estimate" in ax_ic.get_title()
+    polys_ic = [c for c in ax_ic.collections if isinstance(c, PolyCollection)]
+    assert len(polys_ic) == 4
+    for poly in polys_ic:
+        assert poly.get_alpha() >= 0.25
+    dashed_ic = [ln for ln in ax_ic.get_lines() if ln.get_label().startswith("_") and ln.get_linestyle() == "--"]
+    assert len(dashed_ic) == 8  # lower + upper dashed boundary per IC metric
+    plt.close(fig_ic_mpl)
+
+    # 3. Entropy & Relative Entropy two-panel plot (Plotly & Matplotlib) — QA Problems 1 & 2
+    fig_ent_pl = model_bootstrap.plots_map["bootstrap_metrics_entropy"](backend="plotly")
+    ent_title_pl = fig_ent_pl.layout.title.text
+    assert "Parametric Bootstrap" in ent_title_pl
+    assert "95% Confidence Interval" in ent_title_pl
+    subplot_annotations = " | ".join(a.text for a in fig_ent_pl.layout.annotations)
+    assert "Absolute Shannon Entropy (entropy)" in subplot_annotations
+    assert "Relative Entropy (relative_entropy" in subplot_annotations
+    assert "Observed Point Estimate" in subplot_annotations
+    assert "95% Parametric Bootstrap CI" in subplot_annotations
+
+    ci_band_traces_ent = [t for t in fig_ent_pl.data if getattr(t, "fill", None) == "toself"]
+    assert len(ci_band_traces_ent) == 2
+    for band_t in ci_band_traces_ent:
+        assert "0.3" in band_t.fillcolor
+        assert band_t.line.dash == "dash"
+
+    fig_ent_mpl = model_bootstrap.plots_map["bootstrap_metrics_entropy"](backend="matplotlib")
+    ax_ent, ax_rel = fig_ent_mpl.axes
+    assert "Absolute Shannon Entropy (entropy)" in ax_ent.get_title()
+    assert "95% Parametric Bootstrap CI" in ax_ent.get_title()
+    assert "Relative Entropy (relative_entropy" in ax_rel.get_title()
+    assert "95% Parametric Bootstrap CI" in ax_rel.get_title()
+    for ax_p in (ax_ent, ax_rel):
+        polys_p = [c for c in ax_p.collections if isinstance(c, PolyCollection)]
+        assert len(polys_p) == 1
+        assert polys_p[0].get_alpha() >= 0.25
+    plt.close(fig_ent_mpl)
+
+
+def test_post_qa_package_version_transparency_and_optional_missing(
+    synthetic_df, symptom_vars, tmp_path: Path, monkeypatch, capsys
+):
+    """
+    QA Problem 4 & 5:
+    - Captures actual runtime versions of RAPID, Python, StepMix, scikit-learn, and statsmodels
+      without hardcoded version strings.
+    - Displays versions in PDF Execution Context, model_info['package_versions'], and save() metadata.json.
+    - Gracefully reports 'not_installed' when an optional dependency is not installed.
+    - Explicitly displays 'Odds of Correct Classification (OCC)' in summary() and PDF report while
+      keeping table column 'OCC' compact.
+    """
+    import importlib.metadata
+    import json
+    import platform
+    import zipfile
+    import isaric as isa
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table
+
+    captured_stories = []
+    orig_build = SimpleDocTemplate.build
+
+    def _spy_build(self, story, *args, **kwargs):
+        captured_stories.append(list(story))
+        return orig_build(self, story, *args, **kwargs)
+
+    monkeypatch.setattr(SimpleDocTemplate, "build", _spy_build)
+
+    model = isa.RAPID.create(
+        data=synthetic_df,
+        model="lca",
+        n_clusters=3,
+        measurement_vars=symptom_vars,
+        outcome="severe",
+        random_seed=42,
+    )
+    model.fit(bootstrap=False, param_grid={"n_clusters": [1, 2, 3]})
+    model.summary(plots=[])
+    out = capsys.readouterr().out
+
+    # QA Problem 5: OCC acronym expanded in summary() while keeping table column 'OCC' compact
+    assert "Odds of Correct Classification (OCC)" in out
+    assert "OCC" in out
+
+    # QA Problem 4: Runtime package versions match actual environment
+    expected_rapid = isa.__version__
+    expected_python = platform.python_version()
+    expected_stepmix = importlib.metadata.version("stepmix")
+    expected_sklearn = importlib.metadata.version("scikit-learn")
+    expected_statsmodels = importlib.metadata.version("statsmodels")
+
+    pkg_info = model.model_info["package_versions"]
+    assert pkg_info["rapid"] == expected_rapid
+    assert pkg_info["python"] == expected_python
+    assert pkg_info["stepmix"] == expected_stepmix
+    assert pkg_info["scikit-learn"] == expected_sklearn
+    assert pkg_info["statsmodels"] == expected_statsmodels
+
+    # Verify PDF Execution Context table and save() metadata
+    monkeypatch.chdir(tmp_path)
+    model.report(format=["pdf"])
+    model.save()
+
+    story = captured_stories[-1]
+    exec_idx = next(
+        i for i, f in enumerate(story)
+        if isinstance(f, Paragraph) and f.getPlainText() == "Execution Context"
+    )
+    exec_tbl = next(f for f in story[exec_idx + 1:] if isinstance(f, Table))
+    exec_kv = dict(exec_tbl._cellvalues[1:])
+    assert exec_kv["RAPID version"] == expected_rapid
+    assert exec_kv["Python version"] == expected_python
+    assert exec_kv["StepMix version"] == expected_stepmix
+    assert exec_kv["scikit-learn version"] == expected_sklearn
+    assert exec_kv["statsmodels version"] == expected_statsmodels
+
+    # Verify OCC expansion in PDF paragraphs
+    pdf_paras = [f.getPlainText() for f in story if isinstance(f, Paragraph)]
+    assert any("Odds of Correct Classification (OCC)" in p for p in pdf_paras)
+
+    # Verify saved metadata.json
+    with zipfile.ZipFile(tmp_path / model.saved_filename, "r") as zf:
+        saved_meta = json.loads(zf.read("metadata.json").decode("utf-8"))
+    assert saved_meta["rapid_version"] == expected_rapid
+    assert saved_meta["python_version"] == expected_python
+    assert saved_meta["library_versions"]["stepmix"] == expected_stepmix
+    assert saved_meta["library_versions"]["scikit-learn"] == expected_sklearn
+    assert saved_meta["library_versions"]["statsmodels"] == expected_statsmodels
+
+    # Verify fit-time provenance preservation: changing runtime versions AFTER fit()
+    # must NOT overwrite the fit-time versions reported in PDF Execution Context or save() metadata.
+    orig_version_fn = importlib.metadata.version
+
+    def _mock_post_fit_upgrade(pkg_name):
+        if pkg_name.lower() == "stepmix":
+            return "99.99.99-upgraded-after-fit"
+        return orig_version_fn(pkg_name)
+
+    monkeypatch.setattr(importlib.metadata, "version", _mock_post_fit_upgrade)
+    model.report(format=["pdf"])
+    model.save()
+
+    story_post = captured_stories[-1]
+    exec_idx_post = next(
+        i for i, f in enumerate(story_post)
+        if isinstance(f, Paragraph) and f.getPlainText() == "Execution Context"
+    )
+    exec_tbl_post = next(f for f in story_post[exec_idx_post + 1:] if isinstance(f, Table))
+    exec_kv_post = dict(exec_tbl_post._cellvalues[1:])
+    assert exec_kv_post["StepMix version"] == expected_stepmix
+
+    with zipfile.ZipFile(tmp_path / model.saved_filename, "r") as zf:
+        saved_meta_post = json.loads(zf.read("metadata.json").decode("utf-8"))
+    assert saved_meta_post["library_versions"]["stepmix"] == expected_stepmix
+
+    # Verify graceful 'not_installed' fallback when an optional dependency is missing at fit/capture time
+    def _mock_missing_statsmodels(pkg_name):
+        if pkg_name.lower() == "statsmodels":
+            raise importlib.metadata.PackageNotFoundError("statsmodels")
+        return orig_version_fn(pkg_name)
+
+    monkeypatch.setattr(importlib.metadata, "version", _mock_missing_statsmodels)
+    versions_fallback = model._capture_core_runtime_versions(overwrite=True)
+    assert versions_fallback["statsmodels"] == "not_installed"
+    assert versions_fallback["stepmix"] == expected_stepmix
+
+    # Verify non-LCA report compatibility (KMeans PDF report includes runtime versions)
+    monkeypatch.setattr(importlib.metadata, "version", orig_version_fn)
+    km = isa.RAPID.create(
+        data=synthetic_df,
+        model="kmeans",
+        predictors=symptom_vars[:4],
+        n_clusters=3,
+        random_seed=42,
+    )
+    km.fit(bootstrap=False)
+    km.report(format=["pdf"])
+    story_km = captured_stories[-1]
+    exec_idx_km = next(
+        i for i, f in enumerate(story_km)
+        if isinstance(f, Paragraph) and f.getPlainText() == "Execution Context"
+    )
+    exec_tbl_km = next(f for f in story_km[exec_idx_km + 1:] if isinstance(f, Table))
+    exec_kv_km = dict(exec_tbl_km._cellvalues[1:])
+    assert exec_kv_km["RAPID version"] == expected_rapid
+    assert exec_kv_km["Python version"] == expected_python
+    assert exec_kv_km["scikit-learn version"] == expected_sklearn
+
+
+@pytest.mark.parametrize("target_k", [1, 3, 4, 10])
+def test_post_qa_individual_pdf_radar_plots_across_k(
+    synthetic_df, symptom_vars, target_k, tmp_path: Path, monkeypatch
+):
+    """
+    QA Problem 7:
+    - Combined interactive Plotly radar is preserved in summary().
+    - Static PDF report generates separate radar plots for each class (1 figure per class)
+      for k=1, k=3, k=4, and k=10.
+    - Each radar plot uses radial scale [0, 1], identical indicator order, explicit class & k
+      labels, and preserves exact class probabilities from profiles_df.
+    """
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import plotly.graph_objs as go
+    import isaric as isa
+    from reportlab.platypus import Image, SimpleDocTemplate
+
+    monkeypatch.setattr(go.Figure, "show", lambda self, *a, **kw: None)
+
+    captured_stories = []
+    orig_build = SimpleDocTemplate.build
+
+    def _spy_build(self, story, *args, **kwargs):
+        captured_stories.append(list(story))
+        return orig_build(self, story, *args, **kwargs)
+
+    monkeypatch.setattr(SimpleDocTemplate, "build", _spy_build)
+
+    model = isa.RAPID.create(
+        data=synthetic_df,
+        model="lca",
+        n_clusters=target_k,
+        n_init=2,
+        max_iter=150,
+        measurement_vars=symptom_vars,
+        random_seed=42,
+    )
+    model.fit(bootstrap=False, param_grid={"n_clusters": [target_k]})
+
+    # 1. Interactive Plotly radar remains a single combined figure with target_k traces
+    pl_fig = model.plots_map["radar_plot"](backend="plotly")
+    assert isinstance(pl_fig, go.Figure)
+    assert len(pl_fig.data) == target_k
+
+    # 2. PDF radar helper returns target_k separate Matplotlib figures
+    pdf_figs = model._render_pdf_report_plot("radar_plot")
+    assert isinstance(pdf_figs, list)
+    assert len(pdf_figs) == target_k
+
+    profiles_df = model.result_df
+    expected_features = list(profiles_df.columns)
+
+    for idx, fig in enumerate(pdf_figs):
+        ax = fig.axes[0]
+        title = ax.get_title()
+        class_label = profiles_df.index[idx]
+        assert class_label in title
+        assert f"Class {idx + 1} of k={target_k}" in title
+        assert f"Reference k={target_k}" in title
+
+        # Radial scale [0, 1]
+        assert ax.get_ylim() == (0.0, 1.0)
+
+        # Indicator order preserved
+        tick_labels = [t.get_text() for t in ax.get_xticklabels()]
+        assert tick_labels == expected_features
+
+        # Exact class probabilities preserved (closed polygon has n_features + 1 points)
+        plotted_y = ax.get_lines()[0].get_ydata()
+        expected_probs = list(profiles_df.iloc[idx].values) + [profiles_df.iloc[idx].values[0]]
+        assert np.allclose(plotted_y, expected_probs, rtol=1e-12, atol=1e-12)
+        plt.close(fig)
+
+    # 3. Verify PDF report embeds target_k separate Image flowables when radar_plot is selected
+    monkeypatch.chdir(tmp_path)
+    model.summary(plots=["radar_plot"])
+    model.report(format=["pdf"])
+
+    story = captured_stories[-1]
+    images = [f for f in story if isinstance(f, Image)]
+    assert len(images) == target_k
