@@ -360,12 +360,14 @@ def test_non_lca_models_summary_behavior_unchanged(
     """
     Test I — Non-LCA regression:
     Verify that non-LCA model families (e.g., KMeans, LogisticRegression) do not
-    trigger LCA summary hooks or auto-render plots when summary() is called without plots=.
+    trigger LCA summary hooks, preserve their own intended summary default plot
+    behavior (0 for KMeans; binned_residuals + cooks_distance for Logistic),
+    and respect summary(plots=[]) suppression.
     """
     shown = []
     monkeypatch.setattr(go.Figure, "show", lambda self, *a, **kw: shown.append(self))
 
-    # KMeans
+    # KMeans (no default summary plots)
     km = isa.RAPID.create(
         data=synthetic_df,
         model="kmeans",
@@ -380,7 +382,7 @@ def test_non_lca_models_summary_behavior_unchanged(
     assert "MODEL INFORMATION" in km_out
     assert "BINARY INDICATOR FREQUENCY TABLE" not in km_out
 
-    # Logistic Regression
+    # Logistic Regression (intentionally displays binned_residuals & cooks_distance by default)
     lr = isa.RAPID.create(
         data=synthetic_df,
         model="logistic",
@@ -390,9 +392,18 @@ def test_non_lca_models_summary_behavior_unchanged(
     lr.fit()
     lr.summary()
     lr_out = capsys.readouterr().out
-    assert len(shown) == 0
+    assert len(shown) == len(lr._summary_default_plots) == 2
+    shown_titles = [fig.layout.title.text for fig in shown]
+    assert any("Binned Residual" in (t or "") for t in shown_titles)
+    assert any("Cook's Distance" in (t or "") for t in shown_titles)
     assert "MODEL INFORMATION" in lr_out
     assert "BINARY INDICATOR FREQUENCY TABLE" not in lr_out
+
+    # Explicit plots=[] suppresses all figures for Logistic as well
+    shown.clear()
+    lr.summary(plots=[])
+    capsys.readouterr()
+    assert len(shown) == 0
 
     # Passing k=... to non-LCA models raises a clear ValueError without breaking summary()
     with pytest.raises(ValueError, match="only supported for LCA"):
@@ -1305,15 +1316,21 @@ def test_other_model_families_summary_regression(
         with pytest.raises(ValueError, match="state 'created'"):
             mdl.summary()
 
+        expected_default_plots = len(getattr(mdl, "_summary_default_plots", ()))
+
         mdl.fit()
+        shown.clear()
         mdl.summary(table_format="full")
         out_full = capsys.readouterr().out
+        assert len(shown) == expected_default_plots
         assert "MODEL INFORMATION" in out_full
         assert "RESULTS" in out_full
         assert "BINARY INDICATOR FREQUENCY TABLE" not in out_full
 
+        shown.clear()
         mdl.summary(table_format="short")
         out_short = capsys.readouterr().out
+        assert len(shown) == expected_default_plots
         assert "RESULTS" in out_short
 
         # Parameter k is rejected for non-LCA families
@@ -1324,7 +1341,9 @@ def test_other_model_families_summary_regression(
         fam_dir = tmp_path / f"report_{name}"
         fam_dir.mkdir()
         monkeypatch.chdir(fam_dir)
+        shown.clear()
         mdl.summary(plots=[])
+        assert len(shown) == 0
         mdl.report(format=["csv", "pdf"])
         capsys.readouterr()
 
@@ -1334,8 +1353,6 @@ def test_other_model_families_summary_regression(
         assert "reference_k" not in df_res.columns
         assert "selected_k" not in df_res.columns
         assert len(list(fam_dir.glob("*.pdf"))) == 1
-
-    assert len(shown) == 0
 
 
 # ============================================================================

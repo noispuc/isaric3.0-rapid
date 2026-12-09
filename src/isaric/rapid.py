@@ -750,12 +750,15 @@ class RAPID(ABC):
                     ]]
                     for row in df.itertuples(index=False, name=None):
                         cells = []
-                        for column, value in zip(df.columns, row):
+                        for col_idx, (column, value) in enumerate(zip(df.columns, row)):
                             if column in formatters:
                                 display = formatters[column](value)
                             else:
                                 display = f"{value:.4f}" if isinstance(value, float) else str(value)
-                            cells.append(Paragraph(escape(display), parameter_cell))
+                            if report_sol is not None and col_idx == 0 and column == "Class":
+                                cells.append(display)
+                            else:
+                                cells.append(Paragraph(escape(display), parameter_cell))
                         rows.append(cells)
 
                     weights = [
@@ -1731,7 +1734,7 @@ class RAPID(ABC):
             # ======================================================================
             # 1. MODEL INFORMATION
             # ======================================================================
-             if hasattr(self, 'model_info') and self.model_info:
+            if hasattr(self, 'model_info') and self.model_info:
                 print("=" * 80)
                 print("MODEL INFORMATION")
                 print("=" * 80)
@@ -1968,15 +1971,13 @@ class RAPID(ABC):
         # ======================================================================
         # 4. PLOTS
         # ======================================================================
-        plots_to_render = (
-            self._displayed_plots
-            if (
-                plots is not None
-                or getattr(self, '_auto_display_default_plots', False)
-                or bool(getattr(self, '_summary_default_plots', ()))
-            )
-            else []
-        )
+        if plots is not None or getattr(self, '_auto_display_default_plots', False):
+            plots_to_render = self._displayed_plots
+        else:
+            plots_to_render = [
+                p for p in getattr(self, '_summary_default_plots', ())
+                if p in self.plots_map
+            ]
         for plot in plots_to_render:
             if plot not in self.plots_map:
                 available = sorted(self.plots_map)
