@@ -112,12 +112,13 @@ class RAPID(ABC):
         """
         self._state = self._STATE_CREATED
         self._libraries_used = {}
+        self._capture_core_runtime_versions()
         self._fit_at = None
         self._random_seed = 42      # default; subclasses podem sobrescrever
         self.model_id = None        # set by create() — auto-generated
         self._validation_log = []   # accumulates each validation() call
         self._decision = None       # set by decide() — documents selection
-        self._displayed_plots = []  # set by summary() — used by report()
+        self._displayed_plots = None  # set by summary() — used by report() (None = unconfigured)
 
         # Train/test split (set by fit() when test_size is provided)
         self.X_train      = None
@@ -192,12 +193,52 @@ class RAPID(ABC):
             library_name: Name of the library (e.g., "statsmodels", "scikit-learn").
         """
         import importlib.metadata
-        
+        import platform
+
+        norm_name = library_name.strip()
+        lower_name = norm_name.lower()
+        if lower_name == "python":
+            self._libraries_used["python"] = platform.python_version()
+            return
+        if lower_name in ("rapid", "isaric"):
+            import isaric
+            ver = getattr(isaric, "__version__", None)
+            if not ver:
+                try:
+                    ver = importlib.metadata.version("isaric")
+                except importlib.metadata.PackageNotFoundError:
+                    ver = "unknown"
+            self._libraries_used[norm_name] = str(ver)
+            return
+
         try:
-            version = importlib.metadata.version(library_name)
-            self._libraries_used[library_name] = version
+            version = importlib.metadata.version(norm_name)
+            self._libraries_used[norm_name] = version
         except importlib.metadata.PackageNotFoundError:
-            self._libraries_used[library_name] = "not_installed" 
+            self._libraries_used[norm_name] = "not_installed"
+
+    def _capture_core_runtime_versions(self, overwrite: bool = True) -> Dict[str, str]:
+        """
+        Capture and register actual runtime versions of RAPID, Python, and key analytical dependencies.
+
+        Args:
+            overwrite: If True (used at initialization and fit time), refreshes all core
+                package versions from the active runtime environment. If False (used at
+                report and save time), preserves versions already recorded at fit time and
+                only populates keys that were not previously captured.
+        """
+        for pkg in (
+            "rapid",
+            "python",
+            "stepmix",
+            "scikit-learn",
+            "statsmodels",
+            "pandas",
+            "numpy",
+        ):
+            if overwrite or pkg not in self._libraries_used:
+                self._register_library(pkg)
+        return dict(self._libraries_used)
 
     @staticmethod
     def _apply_balancing(
@@ -585,6 +626,7 @@ class RAPID(ABC):
         with tempfile.TemporaryDirectory() as tmpdir:
 
             for model in models:
+                report_sol = model._get_report_solution()
 
                 # ── Model header ──────────────────────────────────────────
                 story.append(Paragraph(f"Model: {model.model_id}", s_h1))
@@ -599,26 +641,71 @@ class RAPID(ABC):
 
                 # ── Execution context ─────────────────────────────────────
                 story.append(Paragraph("Execution Context", s_h2))
+                env_versions = (
+                    model._capture_core_runtime_versions(overwrite=False)
+                    if hasattr(model, "_capture_core_runtime_versions")
+                    and callable(model._capture_core_runtime_versions)
+                    else dict(getattr(model, "_libraries_used", {}))
+                )
                 ctx = [["Parameter", "Value"]]
                 ctx.append(["model_id",    str(model.model_id)])
                 ctx.append(["fit_at",      str(getattr(model, '_fit_at', 'Unknown'))])
                 ctx.append(["random_seed", str(getattr(model, '_random_seed', '—'))])
                 if hasattr(model, 'model_info') and model.model_info:
                     for k in ['framework', 'method', 'N_observations',
-                               'N_events', 'N_events_pct', 'N_censored',
-                               'N_censored_pct', 'N_features']:
+                               'N_variables', 'N_events', 'N_events_pct',
+                               'N_censored', 'N_censored_pct', 'N_features']:
                         if k in model.model_info:
                             ctx.append([k, str(model.model_info[k])])
+                if report_sol is not None:
+                    ctx.append(["reference_k", str(report_sol["ref_k"])])
+                    ctx.append([
+                        "selected_k",
+                        str(report_sol["selected_k"])
+                        if report_sol["selected_k"] is not None
+                        else f"None (using Reference k={report_sol['ref_k']})",
+                    ])
+                    ctx.append(["decision_status", str(report_sol["decision_status"])])
+                ctx.append([
+                    "RAPID version",
+                    str(env_versions.get("rapid", getattr(isaric, "__version__", "unknown"))),
+                ])
+                ctx.append([
+                    "Python version",
+                    str(env_versions.get("python", "unknown")),
+                ])
+                ctx.append([
+                    "StepMix version",
+                    str(env_versions.get("stepmix", "not_installed")),
+                ])
+                ctx.append([
+                    "scikit-learn version",
+                    str(env_versions.get("scikit-learn", "not_installed")),
+                ])
+                ctx.append([
+                    "statsmodels version",
+                    str(env_versions.get("statsmodels", "not_installed")),
+                ])
                 t = Table(ctx, colWidths=[2.5*inch, 3.5*inch])
                 t.setStyle(_tbl_style())
                 story.append(t)
                 story.append(Spacer(1, 0.15*inch))
 
                 # ── Fit metrics ───────────────────────────────────────────
-                if hasattr(model, 'metrics') and model.metrics:
-                    story.append(Paragraph("Fit Metrics", s_h2))
+                active_metrics = (
+                    report_sol["metrics"]
+                    if report_sol is not None and report_sol.get("metrics")
+                    else getattr(model, 'metrics', None)
+                )
+                if active_metrics:
+                    metrics_heading = (
+                        f"Fit Metrics ({report_sol['label_tag']})"
+                        if report_sol is not None
+                        else "Fit Metrics"
+                    )
+                    story.append(Paragraph(metrics_heading, s_h2))
                     met = [["Metric", "Value"]]
-                    for k, v in model.metrics.items():
+                    for k, v in active_metrics.items():
                         if k == 'confusion_matrix':
                             continue
                         met.append([
@@ -631,13 +718,29 @@ class RAPID(ABC):
                     story.append(Spacer(1, 0.15*inch))
 
                 # ── Parameter table ───────────────────────────────────────
-                if (hasattr(model, 'result_df') and model.result_df is not None
-                        and len(model.result_df.columns) > 0):
+                active_result_df = (
+                    report_sol["profiles_df"]
+                    if report_sol is not None
+                    else getattr(model, 'result_df', None)
+                )
+                if active_result_df is not None and len(active_result_df.columns) > 0:
                     heading_style = ParagraphStyle(
                         "ParameterTableHeading", parent=s_h2, keepWithNext=True,
                     )
-                    story.append(Paragraph("Parameter Table", heading_style))
-                    df = model.result_df.reset_index(drop=True)
+                    param_heading = (
+                        f"Parameter Table — Item-Response Probabilities ({report_sol['label_tag']})"
+                        if report_sol is not None
+                        else "Parameter Table"
+                    )
+                    story.append(Paragraph(param_heading, heading_style))
+                    if report_sol is not None:
+                        df = active_result_df.copy()
+                        if "Class" not in df.columns:
+                            df.insert(0, "Class", list(df.index))
+                        df = df.reset_index(drop=True)
+                    else:
+                        df = active_result_df.reset_index(drop=True)
+
                     formatters = (
                         _logistic_result_formatters() if model.model_type == "logistic" else {}
                     )
@@ -655,16 +758,14 @@ class RAPID(ABC):
                             cells.append(Paragraph(escape(display), parameter_cell))
                         rows.append(cells)
 
-                    # Give labels more space than numeric columns.
                     weights = [
-                        2 if column in ("Variable", "Feature") else 1
+                        2 if column in ("Variable", "Feature", "Class") else 1
                         for column in df.columns
                     ]
                     table_width = PAGE_W - 2 * inch - 12
                     minimum_widths = [
-                        stringWidth(
-                            str(column), parameter_header.fontName, parameter_header.fontSize,
-                        ) + 14
+                        stringWidth(str(column), parameter_header.fontName,
+                                    parameter_header.fontSize) + 14
                         for column in df.columns
                     ]
                     remaining_width = table_width - sum(minimum_widths)
@@ -680,15 +781,22 @@ class RAPID(ABC):
                     story.append(t)
                     story.append(Spacer(1, 0.15*inch))
 
+
                 # ── Grid results (LCA / clustering) ──────────────────────────
                 if hasattr(model, 'grid_results') and model.grid_results is not None:
                     story.append(Paragraph("Class Enumeration Results", s_h2))
                     gdf = model.grid_results.reset_index(drop=True)
+                    if 'convergence_rate' in gdf.columns:
+                        conv_vals = gdf['convergence_rate'].dropna()
+                        if conv_vals.empty or (conv_vals == 1.0).all():
+                            gdf = gdf.drop(columns=['convergence_rate'])
                     # Select most relevant columns for the report
                     show_cols = [c for c in [
                         'n_clusters', 'LL', 'AIC', 'BIC', 'CAIC', 'SABIC',
                         'entropy', 'relative_entropy', 'convergence_rate',
                         'ave_pp_min', 'min_class_perc',
+                        'lrt_statistic', 'lrt_dof_diff', 'lrt_p_value',
+                        'blrt_p_value',
                     ] if c in gdf.columns]
                     gdf_show = gdf[show_cols] if show_cols else gdf
                     rows = [list(gdf_show.columns)]
@@ -703,8 +811,14 @@ class RAPID(ABC):
                     story.append(t)
                     story.append(Spacer(1, 0.15*inch))
 
-                # ── Nested LRT ────────────────────────────────────────────────
-                if (hasattr(model, 'nested_models_lrt')
+                # ── Nested LRT (only when not already integrated in grid_results) ─
+                _lrt_in_grid = (
+                    hasattr(model, 'grid_results')
+                    and model.grid_results is not None
+                    and 'lrt_p_value' in model.grid_results.columns
+                )
+                if (not _lrt_in_grid
+                        and hasattr(model, 'nested_models_lrt')
                         and model.nested_models_lrt is not None
                         and not model.nested_models_lrt.empty):
                     story.append(Paragraph("Nested LRT (Chi-square)", s_h2))
@@ -725,30 +839,54 @@ class RAPID(ABC):
                 if hasattr(model, 'DiagClass') and model.DiagClass:
                     story.append(Paragraph("Class Diagnostics", s_h2))
 
-                    # Class sizes/proportions
+                    # Class sizes/proportions & solution-specific diagnostics (AvePP, OCC)
                     try:
-                        weights = model.fitted_model.weights_
-                        n_classes = len(weights)
-                        class_labels = (
-                            model.class_names
-                            if hasattr(model, 'class_names')
-                                and model.class_names
-                                and len(model.class_names) == n_classes
-                            else [f"Class_{i+1}" for i in range(n_classes)]
-                        )
-                        sizes_data = [["Class", "Proportion", "N (est.)"]]
-                        n_obs = len(model.X)
-                        for lbl, w in zip(class_labels, weights):
-                            sizes_data.append([
-                                lbl,
-                                f"{w:.4f}",
-                                f"{int(round(w * n_obs))}",
-                            ])
-                        t = Table(sizes_data, colWidths=[2.5*inch, 1.5*inch, 1.5*inch])
-                        t.setStyle(_tbl_style())
-                        story.append(Paragraph("Class Sizes", s_body))
-                        story.append(t)
-                        story.append(Spacer(1, 0.1*inch))
+                        if report_sol is not None and report_sol.get("prevalence_df") is not None:
+                            prev_df = report_sol["prevalence_df"]
+                            rows = [list(prev_df.columns)]
+                            for _, row in prev_df.iterrows():
+                                rows.append([
+                                    f"{v:.4f}" if isinstance(v, float) else str(v)
+                                    for v in row
+                                ])
+                            col_w = (PAGE_W - 2*inch) / max(len(rows[0]), 1)
+                            t = Table(rows, colWidths=[col_w] * len(rows[0]))
+                            t.setStyle(_tbl_style())
+                            story.append(Paragraph(
+                                f"Class Sizes & Classification Diagnostics ({report_sol['label_tag']})",
+                                s_body,
+                            ))
+                            story.append(t)
+                            if "OCC" in prev_df.columns:
+                                story.append(Paragraph(
+                                    "AvePP = Average Posterior Probability; "
+                                    "OCC = Odds of Correct Classification (OCC).",
+                                    s_note,
+                                ))
+                            story.append(Spacer(1, 0.1*inch))
+                        else:
+                            weights = model.fitted_model.weights_
+                            n_classes = len(weights)
+                            class_labels = (
+                                model.class_names
+                                if hasattr(model, 'class_names')
+                                    and model.class_names
+                                    and len(model.class_names) == n_classes
+                                else [f"Class_{i+1}" for i in range(n_classes)]
+                            )
+                            sizes_data = [["Class", "Proportion", "N (est.)"]]
+                            n_obs = len(model.X)
+                            for lbl, w in zip(class_labels, weights):
+                                sizes_data.append([
+                                    lbl,
+                                    f"{w:.4f}",
+                                    f"{int(round(w * n_obs))}",
+                                ])
+                            t = Table(sizes_data, colWidths=[2.5*inch, 1.5*inch, 1.5*inch])
+                            t.setStyle(_tbl_style())
+                            story.append(Paragraph("Class Sizes", s_body))
+                            story.append(t)
+                            story.append(Spacer(1, 0.1*inch))
                     except Exception:
                         pass
 
@@ -793,13 +931,25 @@ class RAPID(ABC):
                         story.append(Spacer(1, 0.1*inch))
 
                 # ── Outcome crosstab ──────────────────────────────────────────
-                if (hasattr(model, 'outcome_crosstab_df')
-                        and model.outcome_crosstab_df is not None):
+                active_outcome_ct = (
+                    report_sol["outcome_crosstab_df"]
+                    if report_sol is not None
+                    else getattr(model, 'outcome_crosstab_df', None)
+                )
+                active_outcome_test = (
+                    report_sol["outcome_test_result"]
+                    if report_sol is not None
+                    else getattr(model, 'outcome_test_result', None)
+                )
+                if active_outcome_ct is not None:
                     outcome_name = getattr(model, 'outcome', 'outcome')
-                    story.append(Paragraph(
-                        f"Outcome by Class — {outcome_name}", s_h2
-                    ))
-                    ct = model.outcome_crosstab_df.reset_index()
+                    outcome_heading = (
+                        f"Outcome by Class — {outcome_name} ({report_sol['label_tag']})"
+                        if report_sol is not None
+                        else f"Outcome by Class — {outcome_name}"
+                    )
+                    story.append(Paragraph(outcome_heading, s_h2))
+                    ct = active_outcome_ct.reset_index()
                     rows = [list(ct.columns)]
                     for _, row in ct.iterrows():
                         rows.append([
@@ -810,14 +960,18 @@ class RAPID(ABC):
                     t = Table(rows, colWidths=[col_w] * len(rows[0]))
                     t.setStyle(_tbl_style())
                     story.append(t)
-                    if (hasattr(model, 'outcome_test_result')
-                            and model.outcome_test_result):
-                        tr = model.outcome_test_result
+                    if active_outcome_test:
+                        tr = active_outcome_test
                         story.append(Paragraph(
                             f"{tr.get('test', '')}: "
                             f"stat={tr.get('statistic', float('nan')):.4f}, "
                             f"p={tr.get('p_value', float('nan')):.4f}",
                             s_note
+                        ))
+                    elif report_sol is not None:
+                        story.append(Paragraph(
+                            "Statistical test: not applicable (single class or insufficient observations)",
+                            s_note,
                         ))
                     story.append(Spacer(1, 0.15*inch))
 
@@ -872,22 +1026,67 @@ class RAPID(ABC):
                     story.append(Spacer(1, 0.1*inch))
 
                 # ── Decision ──────────────────────────────────────────────
-                if model._decision:
+                if model._decision or report_sol is not None:
                     story.append(Paragraph("Decision", s_h2))
-                    story.append(Paragraph(
-                        f"Selected: {model._decision.get('selected', '—')}",
-                        s_body
-                    ))
-                    if model._decision.get('reason'):
+                    if model._decision:
                         story.append(Paragraph(
-                            f"Reason: {model._decision['reason']}", s_body
+                            f"Selected: {model._decision.get('selected', '—')}",
+                            s_body
+                        ))
+                        if report_sol is not None:
+                            story.append(Paragraph(
+                                f"Reference k: {report_sol['ref_k']}",
+                                s_body,
+                            ))
+                            if report_sol["is_selected"]:
+                                story.append(Paragraph(
+                                    f"Selected k: {report_sol['selected_k']}",
+                                    s_body,
+                                ))
+                            elif model._decision.get("selected") is False:
+                                rej_k = model._decision.get("k")
+                                rej_note = f" (Rejected k={rej_k})" if rej_k is not None else ""
+                                story.append(Paragraph(
+                                    f"Selected k: None{rej_note} — Report uses Reference k={report_sol['ref_k']}",
+                                    s_body,
+                                ))
+                            else:
+                                story.append(Paragraph(
+                                    f"Selected k: None — Report uses Reference k={report_sol['ref_k']}",
+                                    s_body,
+                                ))
+                        elif model._decision.get("k") is not None:
+                            story.append(Paragraph(
+                                f"Selected k: {model._decision['k']}",
+                                s_body,
+                            ))
+                        if model._decision.get('reason'):
+                            story.append(Paragraph(
+                                f"Reason: {model._decision['reason']}", s_body
+                            ))
+                        if model._decision.get('notes'):
+                            story.append(Paragraph(
+                                f"Notes: {model._decision['notes']}", s_body
+                            ))
+                        if model._decision.get('timestamp'):
+                            story.append(Paragraph(
+                                f"Timestamp: {model._decision['timestamp']}", s_note
+                            ))
+                    else:
+                        story.append(Paragraph(
+                            "Selected: None (No formal decision recorded)",
+                            s_body,
+                        ))
+                        story.append(Paragraph(
+                            f"Reference k: {report_sol['ref_k']} — Report uses Reference k={report_sol['ref_k']}",
+                            s_body,
                         ))
                     story.append(Spacer(1, 0.1*inch))
 
                 # ── Figures ───────────────────────────────────────────────
                 plots_to_use = (
                     model._displayed_plots
-                    if model._displayed_plots
+                    if model._displayed_plots is not None
                     else list(model.plots_map.keys())
                 )
                 if plots_to_use:
@@ -899,9 +1098,21 @@ class RAPID(ABC):
                             import matplotlib
                             matplotlib.use('Agg')
                             import matplotlib.pyplot as plt
-                            fig = model.plots_map[plot_name](
-                                backend="matplotlib"
-                            )
+                            if hasattr(model, '_render_pdf_report_plot') and callable(model._render_pdf_report_plot):
+                                fig = model._render_pdf_report_plot(
+                                    plot_name,
+                                    solution=report_sol,
+                                )
+                            elif hasattr(model, '_render_report_plot') and callable(model._render_report_plot):
+                                fig = model._render_report_plot(
+                                    plot_name,
+                                    backend="matplotlib",
+                                    solution=report_sol,
+                                )
+                            else:
+                                fig = model.plots_map[plot_name](
+                                    backend="matplotlib"
+                                )
                             figs = fig if isinstance(fig, list) else [fig]
                             for idx, f in enumerate(figs):
                                 png = os.path.join(
@@ -910,12 +1121,19 @@ class RAPID(ABC):
                                 )
                                 f.savefig(png, bbox_inches='tight', dpi=150)
                                 plt.close(f)
-                                img_w = PAGE_W - 2*inch
-                                story.append(Image(
+                                if plot_name == "radar_plot" and len(figs) >= 1:
+                                    img_w = 4.3 * inch
+                                    img_h = 3.5 * inch
+                                else:
+                                    img_w = PAGE_W - 2*inch
+                                    img_h = img_w * 0.6
+                                img_flowable = Image(
                                     png,
                                     width=img_w,
-                                    height=img_w * 0.6
-                                ))
+                                    height=img_h,
+                                )
+                                img_flowable.hAlign = 'CENTER'
+                                story.append(img_flowable)
                                 story.append(Spacer(1, 0.1*inch))
                         except Exception as e:
                             story.append(Paragraph(
@@ -934,11 +1152,18 @@ class RAPID(ABC):
 
                 # Metrics
                 all_keys = []
+                resolved_metrics_by_model = []
                 for m in models:
-                    if hasattr(m, 'metrics') and m.metrics:
-                        for k, v in m.metrics.items():
-                            if isinstance(v, (int, float)) and k not in all_keys:
-                                all_keys.append(k)
+                    m_sol = m._get_report_solution()
+                    m_met = (
+                        m_sol["metrics"]
+                        if m_sol is not None and m_sol.get("metrics")
+                        else getattr(m, 'metrics', None)
+                    ) or {}
+                    resolved_metrics_by_model.append(m_met)
+                    for k, v in m_met.items():
+                        if isinstance(v, (int, float)) and k not in all_keys:
+                            all_keys.append(k)
 
                 if all_keys:
                     story.append(Paragraph("Metrics", s_h2))
@@ -946,12 +1171,8 @@ class RAPID(ABC):
                     rows = [hdr]
                     for key in all_keys:
                         row = [_METRIC_LABELS.get(key, key)]
-                        for m in models:
-                            v = (m.metrics or {}).get(key, None)
-                            row.append(
-                                f"{v:.4f}" if isinstance(v, float)
-                                else str(v) if v is not None else "—"
-                            )
+                        for m_met in resolved_metrics_by_model:
+                            v = m_met.get(key, None)
                         rows.append(row)
                     col_w = (PAGE_W - 2*inch) / len(hdr)
                     t = Table(rows, colWidths=[col_w] * len(hdr))
@@ -1026,7 +1247,13 @@ class RAPID(ABC):
                 story,
                 onFirstPage=_hf,
                 onLaterPages=_hf,
-            )   
+            )
+
+    def _get_report_solution(self) -> Optional[Dict[str, Any]]:
+        """Return resolved report solution context when supported by the model subclass."""
+        if hasattr(self, "_resolve_report_solution") and callable(self._resolve_report_solution):
+            return self._resolve_report_solution()
+        return None
 
     # ======================================================================
     # ABSTRACT CONTRACT
@@ -1245,7 +1472,10 @@ class RAPID(ABC):
         from datetime import datetime
         from sklearn.model_selection import train_test_split as _sklearn_split
 
-        # ── Store params ──────────────────────────────────────────────────
+        # ── Store params & invalidate stale decision/display state ────────
+        self._capture_core_runtime_versions(overwrite=True)
+        self._displayed_plots = None
+        self._decision        = None
         self._bootstrap      = bootstrap
         self._bootstrap_type = bootstrap_type
         self._n_iterations   = n_iterations
@@ -1381,6 +1611,7 @@ class RAPID(ABC):
         plots: Optional[List[str]] = None,
         compare: Optional[List["RAPID"]] = None,
         reorder: Optional[Dict] = None,
+        k: Optional[int] = None,
     ) -> None:
         """
         Display results in tabular and graphical format.
@@ -1398,12 +1629,25 @@ class RAPID(ABC):
             compare: Optional list of additional RAPID instances to
                 compare against self. Self is always the reference.
                 All models must be fitted and from the same family.
+            reorder: Optional mapping for reordering display labels.
+            k: Optional integer number of latent classes to explore
+                (supported for LCA models after enumeration). Exploring
+                a specific k inspects that fitted solution without
+                formally selecting it or mutating the reference model.
 
         Raises:
             ValueError: If state is incorrect, models are from different
-                families, or any compared model is not fitted.
+                families, any compared model is not fitted, or k is invalid.
         """
         
+        # ── Reject ambiguous simultaneous use of compare and k ────────────
+        if compare is not None and k is not None:
+            raise ValueError(
+                "Cannot specify both 'compare' and 'k' in summary(). "
+                "Use summary(compare=[...]) to compare RAPID model instances "
+                "or summary(k=...) to explore a specific LCA class solution."
+            )
+
         # ── Comparative mode ──────────────────────────────────────────────
         if compare is not None:
             all_models = [self] + list(compare)
@@ -1439,14 +1683,40 @@ class RAPID(ABC):
             self._summary_comparative(all_models)
             return
 
+        self._check_state(self._STATE_FITTED, "summary")
+
+        if k is not None:
+            if hasattr(self, '_resolve_k_solution') and callable(self._resolve_k_solution):
+                self._resolve_k_solution(k)
+            else:
+                raise ValueError(
+                    f"Parameter 'k' is only supported for LCA models, "
+                    f"not '{getattr(self, 'model_type', type(self).__name__)}'."
+                )
+
+        if table_format not in ("full", "short"):
+            raise ValueError(
+                f"table_format must be 'full' or 'short'. "
+                f"Received: '{table_format}'"
+            )
+
         # Store reorder mapping for display (plots and tables)
         if reorder is not None:
             self._display_reorder = reorder
 
-        # Store displayed plots for report()
-        # Priority: explicit plots > model _default_plots > all plots_map keys
+        # Validate explicit plots if provided and store displayed plots for report()
+        # Priority: explicit plots (including plots=[]) > model _default_plots > all plots_map keys
         if plots is not None:
-            self._displayed_plots = plots
+            for plot in plots:
+                if plot not in self.plots_map:
+                    if plot == "bootstrap_metrics_ci":
+                        raise ValueError(
+                            "Unknown plot: 'bootstrap_metrics_ci'. "
+                            "It has been replaced by 'bootstrap_metrics_ic' "
+                            "and 'bootstrap_metrics_entropy'."
+                        )
+                    raise ValueError(f"Unknown plot: {plot}")
+            self._displayed_plots = list(plots)
         elif hasattr(self, '_default_plots') and self._default_plots:
             self._displayed_plots = [
                 p for p in self._default_plots
@@ -1455,272 +1725,272 @@ class RAPID(ABC):
         else:
             self._displayed_plots = list(self.plots_map.keys())
 
-        # ======================================================================
-        # 1. MODEL INFORMATION
-        # ======================================================================
-        if hasattr(self, 'model_info') and self.model_info:
-            print("=" * 80)
-            print("MODEL INFORMATION")
-            print("=" * 80)
-
-            # Converte dict para DataFrame para exibição uniforme
-            import pandas as pd
-            info_df = pd.DataFrame(
-                list(self.model_info.items()),
-                columns=["Key", "Value"]
-            )
-
-            # Formata valores: float → 4 casas decimais, outros → str
-            def _fmt(v):
-                if isinstance(v, float):
-                    return f"{v:.4f}"
-                return str(v)
-
-            info_df["Value"] = info_df["Value"].apply(_fmt)
-            import textwrap
-            info_df["Value"] = info_df["Value"].apply(
-                lambda value: textwrap.fill(
-                    value, width=60, break_long_words=False,
-                    break_on_hyphens=False,
-                )
-            )
-            print(info_df.to_string(index=False))
-            print()
-
-        if self.model_type == "logistic" and self.metrics:
-            from pandas import DataFrame
-
-            display_keys = ("sensitivity", "specificity", "recall", "precision",
-                            "f1", "ppv", "npv")
-            metrics_df = DataFrame(
-                [
-                    (_METRIC_LABELS.get(key, key), f"{self.metrics[key]:.4f}")
-                    for key in display_keys
-                    if key in self.metrics
-                ],
-                columns=["Metric", "Value"],
-            )
-            print("=" * 80)
-            print("FIT METRICS")
-            print("=" * 80)
-            print(metrics_df.to_string(index=False))
-            print()
-
-        # Validation results saved by validation() (external, sensitivity, etc.).
-        # Keep each call separate; do not merge results from different datasets.
-        if self._validation_log:
-            print("=" * 80)
-            print("VALIDATION RESULTS")
-            print("=" * 80)
-            for i, entry in enumerate(self._validation_log, 1):
-                print(f"Validation {i} — {entry.get('timestamp', '')}")
-                for step in entry.get('execution_log', []):
-                    print(f"  Executed {step['operation']}: {step['status']}")
-                for name, result in entry.get('results', {}).items():
-                    print(f"  {name}:")
-                    if name == 'subgroups' and isinstance(result, dict):
-                        for group, metrics in result.items():
-                            if isinstance(metrics, dict):
-                                n = metrics.get('n', 'not available')
-                                print(f"    {group}: n={n}")
-                                for metric, value in metrics.items():
-                                    if metric != 'n':
-                                        print(f"      {metric}: {value}")
-                            else:
-                                print(f"    {group}: {metrics}")
-                    elif isinstance(result, dict):
-                        for metric, value in result.items():
-                            print(f"    {metric}: {value}")
-                    else:
-                        print(f"    {result}")
-            print()
-
-        # ======================================================================
-        # 2. RESULTS
-        # ======================================================================
-        print("=" * 80)
-        print("RESULTS")
-        print("=" * 80)
-
-        formatters = _logistic_result_formatters() if self.model_type == "logistic" else None
-        if table_format == "full":
-            print(self.result_df.to_string(index=False, formatters=formatters))
-        elif table_format == "short":
-            # Short: ratio columns take priority over raw Coefficient.
-            # Shows: Variable + main effect + CI + p-value.
-            ratio_cols = ['OddsRatio', 'HazardRatio', 'MeanRatio']
-            has_ratio  = any(c in self.result_df.columns for c in ratio_cols)
-
-            priority = ['Variable']
-            priority += [c for c in ratio_cols if c in self.result_df.columns]
-            if not has_ratio and 'Coefficient' in self.result_df.columns:
-                priority.append('Coefficient')
-            if 'Importance' in self.result_df.columns:
-                priority.append('Importance')
-            for c in ['LowerCI', 'UpperCI', 'p-value']:
-                if c in self.result_df.columns:
-                    priority.append(c)
-
-            display_cols = [c for c in priority if c in self.result_df.columns]
-            print(
-                self.result_df[display_cols or list(self.result_df.columns)].to_string(
-                    index=False, formatters=formatters,
-                )
-            )
+        if hasattr(self, '_summary_model_specific') and callable(self._summary_model_specific):
+            self._summary_model_specific(table_format=table_format, k=k)
         else:
-            raise ValueError(
-                f"table_format must be 'full' or 'short'. "
-                f"Received: '{table_format}'"
-            )
-        print()
+            # ======================================================================
+            # 1. MODEL INFORMATION
+            # ======================================================================
+             if hasattr(self, 'model_info') and self.model_info:
+                print("=" * 80)
+                print("MODEL INFORMATION")
+                print("=" * 80)
 
-        # ======================================================================
-        # 2b. BOOTSTRAP CONFIDENCE INTERVALS (when bootstrap=True in fit())
-        # ======================================================================
-        if (hasattr(self, 'bootstrap_results')
-                and self.bootstrap_results is not None):
-            btype = self.bootstrap_results.get('bootstrap_type', 'unknown')
-            n_it  = self.bootstrap_results.get('n_iterations', '?')
+                # Converte dict para DataFrame para exibição uniforme
+                import pandas as pd
+                info_df = pd.DataFrame(
+                    list(self.model_info.items()),
+                    columns=["Key", "Value"]
+                )
+
+                # Format generic model metadata as readable text.
+                def _fmt(value):
+                    return f"{value:.4f}" if isinstance(value, float) else str(value)
+
+                import textwrap
+                info_df["Value"] = info_df["Value"].apply(
+                    lambda value: textwrap.fill(
+                        _fmt(value), width=60,
+                        break_long_words=False, break_on_hyphens=False,
+                    )
+                )
+                print(info_df.to_string(index=False))
+                print()
+
+            if self.model_type == "logistic" and self.metrics:
+                from pandas import DataFrame
+
+                display_keys = (
+                    "sensitivity", "specificity", "recall", "precision", "f1", "ppv", "npv",
+                )
+                metrics_df = DataFrame(
+                    [
+                        (_METRIC_LABELS.get(key, key), f"{self.metrics[key]:.4f}")
+                        for key in display_keys if key in self.metrics
+                    ],
+                    columns=["Metric", "Value"],
+                )
+                print("=" * 80)
+                print("FIT METRICS")
+                print("=" * 80)
+                print(metrics_df.to_string(index=False))
+                print()
+
+            # Validation results: each invocation remains separate.
+            if self._validation_log:
+                print("=" * 80)
+                print("VALIDATION RESULTS")
+                print("=" * 80)
+                for i, entry in enumerate(self._validation_log, 1):
+                    print(f"Validation {i} — {entry.get('timestamp', '')}")
+                    for step in entry.get('execution_log', []):
+                        print(f"  Executed {step['operation']}: {step['status']}")
+                    for name, result in entry.get('results', {}).items():
+                        print(f"  {name}:")
+                        if name == 'subgroups' and isinstance(result, dict):
+                            for group, group_metrics in result.items():
+                                if isinstance(group_metrics, dict):
+                                    n = group_metrics.get('n', 'not available')
+                                    print(f"    {group}: n={n}")
+                                    for metric, value in group_metrics.items():
+                                        if metric != 'n':
+                                            print(f"      {metric}: {value}")
+                                else:
+                                    print(f"    {group}: {group_metrics}")
+                        elif isinstance(result, dict):
+                            for metric, value in result.items():
+                                print(f"    {metric}: {value}")
+                        else:
+                            print(f"    {result}")
+                print()
+
+            # ======================================================================
+            # 2. RESULTS
+            # ======================================================================
             print("=" * 80)
-            print(
-                f"BOOTSTRAP CONFIDENCE INTERVALS"
-                f" — {btype.upper()} (n={n_it})"
-            )
+            print("RESULTS")
             print("=" * 80)
 
-            # Regression / Predictive — coefficients
-            # Omits bootstrap_mean and bootstrap_se (confusing, Rec 10).
-            # Shows OR CIs when available (Rec 11).
-            boot_df = self.bootstrap_results.get('coefficients')
-            if boot_df is not None and not boot_df.empty:
-                # Prefer OR scale when available (logistic); fall back to coef scale
-                if 'odds_ratio' in boot_df.columns:
-                    show_cols = [
-                        c for c in [
-                            'variable', 'odds_ratio',
-                            'or_ci_lower', 'or_ci_upper',
-                            'bootstrap_p_value',
-                        ]
-                        if c in boot_df.columns
-                    ]
-                else:
-                    show_cols = [
-                        c for c in [
-                            'variable', 'observed',
-                            'ci_lower', 'ci_upper',
-                            'bootstrap_p_value',
-                        ]
-                        if c in boot_df.columns
-                    ]
-                print(boot_df[show_cols].to_string(index=False))
+            if table_format == "full":
+                print(self.result_df.to_string(index=False))
+            elif table_format == "short":
+                # Short: ratio columns take priority over raw Coefficient.
+                # Shows: Variable + main effect + CI + p-value.
+                ratio_cols = ['OddsRatio', 'HazardRatio', 'MeanRatio']
+                has_ratio  = any(c in self.result_df.columns for c in ratio_cols)
 
-            # Survival — hazard ratios
-            elif self.bootstrap_results.get('hazard_ratios') is not None:
-                boot_df = self.bootstrap_results['hazard_ratios']
-                show_cols = [
-                    c for c in [
-                        'variable', 'observed_hr', 'hr_ci_lower',
-                        'hr_ci_upper', 'bootstrap_p_value',
-                    ]
-                    if c in boot_df.columns
-                ]
-                print(boot_df[show_cols].to_string(index=False))
+                priority = ['Variable']
+                priority += [c for c in ratio_cols if c in self.result_df.columns]
+                if not has_ratio and 'Coefficient' in self.result_df.columns:
+                    priority.append('Coefficient')
+                if 'Importance' in self.result_df.columns:
+                    priority.append('Importance')
+                for c in ['LowerCI', 'UpperCI', 'p-value']:
+                    if c in self.result_df.columns:
+                        priority.append(c)
 
-            # Tree-based — feature importances
-            elif self.bootstrap_results.get('importances') is not None:
-                boot_df = self.bootstrap_results['importances']
-                show_cols = [
-                    c for c in [
-                        'Feature', 'observed_importance',
-                        'ci_lower', 'ci_upper',
-                    ]
-                    if c in boot_df.columns
-                ]
-                print(boot_df[show_cols].to_string(index=False))
-
-            print()
-
-        # ======================================================================
-        # 3. GRID SEARCH RESULTS
-        # ======================================================================
-        if hasattr(self, 'grid_results') and self.grid_results is not None:
-            print("=" * 80)
-            print("GRID SEARCH RESULTS")
-            print("=" * 80)
-            print(self.grid_results.to_string(index=False))
-
-            if hasattr(self, 'best_params') and self.best_params:
-                print(f"\nBest parameters: {self.best_params}")
-            print()
-
-        # ======================================================================
-        # 3b. OUTCOME CROSSTAB (when outcome was provided in create())
-        # ======================================================================
-        if (hasattr(self, 'outcome_crosstab_df')
-                and self.outcome_crosstab_df is not None):
-            outcome_name = getattr(self, 'outcome', 'outcome')
-            print("=" * 80)
-            print(f"OUTCOME BY CLASS — {outcome_name}")
-            print("=" * 80)
-            print(self.outcome_crosstab_df.to_string())
-            if (hasattr(self, 'outcome_test_result')
-                    and self.outcome_test_result):
-                t = self.outcome_test_result
+                display_cols = [c for c in priority if c in self.result_df.columns]
                 print(
-                    f"\n  {t.get('test', '')}: "
-                    f"statistic={t.get('statistic', float('nan')):.4f}, "
-                    f"p-value={t.get('p_value', float('nan')):.4f}"
+                    self.result_df[display_cols].to_string(index=False)
+                    if display_cols
+                    else self.result_df.to_string(index=False)
                 )
             print()
 
-        # ======================================================================
-        # 3c. LOG-RANK TEST (when group_var was provided in create())
-        # ======================================================================
-        if (hasattr(self, 'logrank_results')
-                and self.logrank_results is not None
-                and 'error' not in self.logrank_results):
-            print("=" * 80)
-            print("LOG-RANK TEST")
-            print("=" * 80)
-            groups = self.logrank_results.get('groups', [])
-            stat   = self.logrank_results.get('test_statistic', float('nan'))
-            pval   = self.logrank_results.get('p_value', float('nan'))
-            print(f"  Groups compared : {', '.join(str(g) for g in groups)}")
-            print(f"  Test statistic  : {stat:.4f}")
-            pval_str = f"{pval:.4f}" if pval >= 0.001 else f"{pval:.2e}"
-            print(f"  p-value         : {pval_str}")
-            if pval < 0.05:
-                print(f"  Interpretation  : Significant difference in survival"
-                      f" between groups (p < 0.05)")
-            else:
-                print(f"  Interpretation  : No significant difference in survival"
-                      f" between groups (p ≥ 0.05)")
-            print()
+            # ======================================================================
+            # 2b. BOOTSTRAP CONFIDENCE INTERVALS (when bootstrap=True in fit())
+            # ======================================================================
+            if (hasattr(self, 'bootstrap_results')
+                    and self.bootstrap_results is not None):
+                btype = self.bootstrap_results.get('bootstrap_type', 'unknown')
+                n_it  = self.bootstrap_results.get('n_iterations', '?')
+                print("=" * 80)
+                print(
+                    f"BOOTSTRAP CONFIDENCE INTERVALS"
+                    f" — {btype.upper()} (n={n_it})"
+                )
+                print("=" * 80)
+
+                # Regression / Predictive — coefficients
+                # Omits bootstrap_mean and bootstrap_se (confusing, Rec 10).
+                # Shows OR CIs when available (Rec 11).
+                boot_df = self.bootstrap_results.get('coefficients')
+                if boot_df is not None and not boot_df.empty:
+                    # Prefer OR scale when available (logistic); fall back to coef scale
+                    if 'odds_ratio' in boot_df.columns:
+                        show_cols = [
+                            c for c in [
+                                'variable', 'odds_ratio',
+                                'or_ci_lower', 'or_ci_upper',
+                                'bootstrap_p_value',
+                            ]
+                            if c in boot_df.columns
+                        ]
+                    else:
+                        show_cols = [
+                            c for c in [
+                                'variable', 'observed',
+                                'ci_lower', 'ci_upper',
+                                'bootstrap_p_value',
+                            ]
+                            if c in boot_df.columns
+                        ]
+                    print(boot_df[show_cols].to_string(index=False))
+
+                # Survival — hazard ratios
+                elif self.bootstrap_results.get('hazard_ratios') is not None:
+                    boot_df = self.bootstrap_results['hazard_ratios']
+                    show_cols = [
+                        c for c in [
+                            'variable', 'observed_hr', 'hr_ci_lower',
+                            'hr_ci_upper', 'bootstrap_p_value',
+                        ]
+                        if c in boot_df.columns
+                    ]
+                    print(boot_df[show_cols].to_string(index=False))
+
+                # Tree-based — feature importances
+                elif self.bootstrap_results.get('importances') is not None:
+                    boot_df = self.bootstrap_results['importances']
+                    show_cols = [
+                        c for c in [
+                            'Feature', 'observed_importance',
+                            'ci_lower', 'ci_upper',
+                        ]
+                        if c in boot_df.columns
+                    ]
+                    print(boot_df[show_cols].to_string(index=False))
+
+                print()
+
+            # ======================================================================
+            # 3. GRID SEARCH RESULTS
+            # ======================================================================
+            if hasattr(self, 'grid_results') and self.grid_results is not None:
+                print("=" * 80)
+                print("GRID SEARCH RESULTS")
+                print("=" * 80)
+                grid_display = self.grid_results
+                if 'convergence_rate' in grid_display.columns:
+                    conv_vals = grid_display['convergence_rate'].dropna()
+                    if conv_vals.empty or (conv_vals == 1.0).all():
+                        grid_display = grid_display.drop(columns=['convergence_rate'])
+                print(grid_display.to_string(index=False))
+
+                if hasattr(self, 'best_params') and self.best_params:
+                    print(f"\nBest parameters: {self.best_params}")
+                print()
+
+            # ======================================================================
+            # 3b. OUTCOME CROSSTAB (when outcome was provided in create())
+            # ======================================================================
+            if (hasattr(self, 'outcome_crosstab_df')
+                    and self.outcome_crosstab_df is not None):
+                outcome_name = getattr(self, 'outcome', 'outcome')
+                print("=" * 80)
+                print(f"OUTCOME BY CLASS — {outcome_name}")
+                print("=" * 80)
+                print(self.outcome_crosstab_df.to_string())
+                if (hasattr(self, 'outcome_test_result')
+                        and self.outcome_test_result):
+                    t = self.outcome_test_result
+                    print(
+                        f"\n  {t.get('test', '')}: "
+                        f"statistic={t.get('statistic', float('nan')):.4f}, "
+                        f"p-value={t.get('p_value', float('nan')):.4f}"
+                    )
+                print()
+
+            # ======================================================================
+            # 3c. LOG-RANK TEST (when group_var was provided in create())
+            # ======================================================================
+            if (hasattr(self, 'logrank_results')
+                    and self.logrank_results is not None
+                    and 'error' not in self.logrank_results):
+                print("=" * 80)
+                print("LOG-RANK TEST")
+                print("=" * 80)
+                groups = self.logrank_results.get('groups', [])
+                stat   = self.logrank_results.get('test_statistic', float('nan'))
+                pval   = self.logrank_results.get('p_value', float('nan'))
+                print(f"  Groups compared : {', '.join(str(g) for g in groups)}")
+                print(f"  Test statistic  : {stat:.4f}")
+                pval_str = f"{pval:.4f}" if pval >= 0.001 else f"{pval:.2e}"
+                print(f"  p-value         : {pval_str}")
+                if pval < 0.05:
+                    print(f"  Interpretation  : Significant difference in survival"
+                          f" between groups (p < 0.05)")
+                else:
+                    print(f"  Interpretation  : No significant difference in survival"
+                          f" between groups (p ≥ 0.05)")
+                print()
 
         # ======================================================================
         # 4. PLOTS
         # ======================================================================
-        summary_plots = (
-            plots if plots is not None
-            else getattr(self, "_summary_default_plots", ())
+        plots_to_render = (
+            self._displayed_plots
+            if (
+                plots is not None
+                or getattr(self, '_auto_display_default_plots', False)
+                or bool(getattr(self, '_summary_default_plots', ()))
+            )
+            else []
         )
-        if summary_plots:
-            for plot in summary_plots:
-                if plot in self.plots_map:
-                    fig = self.plots_map[plot]()
-                    if isinstance(fig, list):
-                        for f in fig:
-                            f.show()
-                    else:
-                        fig.show()
-                else:
-                    available = sorted(self.plots_map)
-                    raise ValueError(
-                        f"Unknown plot '{plot}'. "
-                        f"Available plots for {self.model_type}: "
-                        f"{', '.join(available) if available else '(none)'}. "
-                        "Choose one of the available plot names."
-                    )
+        for plot in plots_to_render:
+            if plot not in self.plots_map:
+                available = sorted(self.plots_map)
+                raise ValueError(
+                    f"Unknown plot '{plot}'. Available plots for {self.model_type}: "
+                    f"{', '.join(available) if available else '(none)'}."
+                )
+            plot_fn = self.plots_map[plot]
+            fig = plot_fn(k=k) if k is not None else plot_fn()
+            if isinstance(fig, list):
+                for f in fig:
+                    f.show()
+            else:
+                fig.show()
 
     def save(self) -> "RAPID":
         """
@@ -1783,22 +2053,43 @@ class RAPID(ABC):
                     entry_copy[k] = str(v)
             validation_log_serialisable.append(entry_copy)
 
+        report_sol = self._get_report_solution()
+        estimator_to_save = (
+            report_sol["model"]
+            if report_sol is not None
+            else self.fitted_model
+        )
+        metrics_to_save = (
+            report_sol["metrics"]
+            if report_sol is not None and report_sol.get("metrics")
+            else self.metrics
+        )
+
+        env_versions = self._capture_core_runtime_versions(overwrite=False)
+
         metadata = {
             "model_id":        self.model_id,
             "model_name":      self.model_type,
             "model_type":      self.model_type,
             "created_at":      datetime.now().isoformat(),
             "fit_at":          self._fit_at,
-            "rapid_version":   isaric.__version__,
+            "rapid_version":   env_versions.get("rapid", isaric.__version__),
+            "python_version":  env_versions.get("python", "unknown"),
             "library_versions": self._libraries_used,
-            "key_metrics":     self.metrics,
+            "key_metrics":     metrics_to_save,
             "validation_log":  validation_log_serialisable,
             "decision":        self._decision,
         }
+        if report_sol is not None:
+            metadata["reference_k"] = report_sol["ref_k"]
+            metadata["selected_k"] = report_sol["selected_k"]
+            metadata["serialized_model_k"] = report_sol["k"]
+            metadata["serialized_model_role"] = report_sol["solution_role"]
+            metadata["decision_status"] = report_sol["decision_status"]
 
         with zipfile.ZipFile(filename, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.writestr('metadata.json', json.dumps(metadata, indent=2))
-            zf.writestr('model.pkl', pickle.dumps(self.fitted_model))
+            zf.writestr('model.pkl', pickle.dumps(estimator_to_save))
 
         self.saved_filename = filename
         print(f"✅ Model saved: {filename}")
@@ -1996,16 +2287,35 @@ class RAPID(ABC):
         if "csv" in format_list:
             for model in models:
                 prefix = f"{model.model_id}-{timestamp}"
+                report_sol = model._get_report_solution()
 
                 def _add_context(df) -> 'DataFrame':
-                    """Add model context columns to exported DataFrame."""
+                    """Add model context columns to exported DataFrame without duplicating columns."""
                     df = df.reset_index(drop=True).copy()
-                    df.insert(0, 'exported_at', timestamp)
-                    df.insert(0, 'model_type',  model.model_type)
-                    df.insert(0, 'model_id',    model.model_id)
+                    context_cols = [
+                        ('model_id', model.model_id),
+                        ('model_type', model.model_type),
+                    ]
+                    if report_sol is not None:
+                        context_cols.extend([
+                            ('reference_k', report_sol["ref_k"]),
+                            ('selected_k', report_sol["selected_k"]),
+                            ('decision_status', report_sol["decision_status"]),
+                        ])
+                    context_cols.append(('exported_at', timestamp))
+                    for col_name, col_val in reversed(context_cols):
+                        if col_name not in df.columns:
+                            df.insert(0, col_name, col_val)
                     return df
 
-                if hasattr(model, 'result_df') and model.result_df is not None:
+                if report_sol is not None:
+                    prof_df = report_sol["profiles_df"].copy()
+                    if "Class" not in prof_df.columns:
+                        prof_df.insert(0, "Class", list(prof_df.index))
+                    csv_file = f"{prefix}_results.csv"
+                    _add_context(prof_df).to_csv(csv_file, index=False)
+                    print(f"✅ CSV saved: {csv_file}")
+                elif hasattr(model, 'result_df') and model.result_df is not None:
                     csv_file = f"{prefix}_results.csv"
                     _add_context(model.result_df).to_csv(csv_file, index=False)
                     print(f"✅ CSV saved: {csv_file}")
@@ -2016,11 +2326,15 @@ class RAPID(ABC):
                     print(f"✅ CSV saved: {csv_grid}")
 
                 # Additional exports for LCA
-                if (hasattr(model, 'outcome_crosstab_df')
-                        and model.outcome_crosstab_df is not None):
+                active_outcome_ct = (
+                    report_sol["outcome_crosstab_df"]
+                    if report_sol is not None
+                    else getattr(model, 'outcome_crosstab_df', None)
+                )
+                if active_outcome_ct is not None:
                     csv_ct = f"{prefix}_outcome_crosstab.csv"
                     _add_context(
-                        model.outcome_crosstab_df.reset_index()
+                        active_outcome_ct.reset_index()
                     ).to_csv(csv_ct, index=False)
                     print(f"✅ CSV saved: {csv_ct}")
 
@@ -2033,13 +2347,21 @@ class RAPID(ABC):
                         ).to_csv(csv_pp, index=False)
                         print(f"✅ CSV saved: {csv_pp}")
 
+                    if report_sol is not None and report_sol.get("prevalence_df") is not None:
+                        csv_diag = f"{prefix}_class_diagnostics.csv"
+                        diag_df = report_sol["prevalence_df"].copy()
+                        diag_df.insert(0, "reported_k", report_sol["k"])
+                        _add_context(diag_df).to_csv(csv_diag, index=False)
+                        print(f"✅ CSV saved: {csv_diag}")
+
         # ── PNG export — one file per model per plot ──────────────────────
         if "png" in format_list:
             for model in models:
                 prefix = f"{model.model_id}-{timestamp}"
+                report_sol = model._get_report_solution()
                 plots_to_export = (
                     model._displayed_plots
-                    if model._displayed_plots
+                    if model._displayed_plots is not None
                     else list(model.plots_map.keys())
                 )
                 for plot_name in plots_to_export:
@@ -2048,7 +2370,14 @@ class RAPID(ABC):
                     try:
                         import matplotlib
                         matplotlib.use('Agg')
-                        fig = model.plots_map[plot_name](backend="matplotlib")
+                        if hasattr(model, '_render_report_plot') and callable(model._render_report_plot):
+                            fig = model._render_report_plot(
+                                plot_name,
+                                backend="matplotlib",
+                                solution=report_sol,
+                            )
+                        else:
+                            fig = model.plots_map[plot_name](backend="matplotlib")
                         figs = fig if isinstance(fig, list) else [fig]
                         for idx, f in enumerate(figs):
                             png_file = f"{prefix}_{plot_name}_{idx}.png"
@@ -2140,7 +2469,7 @@ class RAPID(ABC):
 
         from datetime import datetime
 
-        # Validate k for LCA
+        # Validate k for LCA / clustering
         if k is not None:
             if self.model_type not in ('lca', 'kmeans'):
                 import warnings
@@ -2151,6 +2480,9 @@ class RAPID(ABC):
                     stacklevel=2,
                 )
                 k = None
+            elif hasattr(self, '_resolve_k_solution') and callable(self._resolve_k_solution):
+                resolved = self._resolve_k_solution(k, mode="selected")
+                k = resolved["k"]
             elif (hasattr(self, 'model_objects')
                   and self.model_objects
                   and k not in self.model_objects):
@@ -2160,8 +2492,16 @@ class RAPID(ABC):
                     f"Re-run fit() with a param_grid that includes k={k}."
                 )
 
+        if isinstance(selected, bool):
+            selected_bool = selected
+        else:
+            raise ValueError(
+                f"Parameter 'selected' must be a boolean (True or False). "
+                f"Received: {selected!r} (type {type(selected).__name__})."
+            )
+
         self._decision = {
-            'selected':   bool(selected),
+            'selected':   selected_bool,
             'reason':     reason,
             'k':          k,
             'notes':      notes,
@@ -2169,6 +2509,8 @@ class RAPID(ABC):
             'model_id':   self.model_id,
             'model_type': self.model_type,
         }
+        if self.model_type == 'lca' and self.fitted_model is not None:
+            self._decision['reference_k'] = int(self.fitted_model.n_components)
 
         # Confirmation message
         status = "✅ SELECTED" if selected else "❌ NOT SELECTED"
