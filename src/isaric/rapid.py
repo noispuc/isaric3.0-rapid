@@ -39,6 +39,23 @@ from typing import Any, Dict, List, Optional, Union
 from pandas import DataFrame
 
 
+_METRIC_LABELS = {
+    "ppv": "ppv (Positive Predictive Value)",
+    "npv": "npv (Negative Predictive Value)",
+}
+
+
+def _logistic_result_formatters():
+    """Format parameter estimates for display while retaining numeric results."""
+    return {
+        **dict.fromkeys(
+            ("Coefficient", "OddsRatio", "std_error", "z_value", "LowerCI", "UpperCI"),
+            lambda value: f"{value:.4f}",
+        ),
+        "p-value": lambda value: f"{value:.2e}" if value < 0.001 else f"{value:.4f}",
+    }
+
+
 class RAPID(ABC):
     """
     Abstract base class for all RAPID analytical pipelines.
@@ -357,7 +374,7 @@ class RAPID(ABC):
         if all_metric_keys:
             rows = []
             for key in all_metric_keys:
-                row = {"Metric": key}
+                row = {"Metric": _METRIC_LABELS.get(key, key)}
                 for m in models:
                     val = (m.metrics or {}).get(key, None)
                     row[m.model_id] = (
@@ -471,6 +488,7 @@ class RAPID(ABC):
             from reportlab.lib.units import inch
             from reportlab.lib.pagesizes import A4
             from reportlab.lib.enums import TA_CENTER
+            from reportlab.pdfbase.pdfmetrics import stringWidth
         except ImportError:
             import warnings
             warnings.warn(
@@ -483,6 +501,7 @@ class RAPID(ABC):
 
         import os
         import tempfile
+        from xml.sax.saxutils import escape
         import isaric
         from datetime import datetime
 
@@ -528,6 +547,14 @@ class RAPID(ABC):
             'Note', parent=SS['Normal'],
             fontSize=8, textColor=colors.HexColor('#666666'),
             fontName='Helvetica-Oblique',
+        )
+
+        parameter_cell = ParagraphStyle(
+            "ParameterCell", parent=s_body, fontSize=8, leading=10, wordWrap="CJK",
+        )
+        parameter_header = ParagraphStyle(
+            "ParameterHeader", parent=parameter_cell,
+            fontName="Helvetica-Bold", textColor=colors.white,
         )
 
         # ── Table style helper ────────────────────────────────────────────
@@ -626,7 +653,8 @@ class RAPID(ABC):
                 ctx.append(["random_seed", str(getattr(model, '_random_seed', '—'))])
                 if hasattr(model, 'model_info') and model.model_info:
                     for k in ['framework', 'method', 'N_observations',
-                               'N_variables', 'N_events', 'N_features']:
+                               'N_variables', 'N_events', 'N_events_pct',
+                               'N_censored', 'N_censored_pct', 'N_features']:
                         if k in model.model_info:
                             ctx.append([k, str(model.model_info[k])])
                 if report_sol is not None:
@@ -681,7 +709,7 @@ class RAPID(ABC):
                         if k == 'confusion_matrix':
                             continue
                         met.append([
-                            k,
+                            _METRIC_LABELS.get(k, k),
                             f"{v:.4f}" if isinstance(v, float) else str(v)
                         ])
                     t = Table(met, colWidths=[3*inch, 3*inch])
@@ -695,13 +723,16 @@ class RAPID(ABC):
                     if report_sol is not None
                     else getattr(model, 'result_df', None)
                 )
-                if active_result_df is not None:
+                if active_result_df is not None and len(active_result_df.columns) > 0:
+                    heading_style = ParagraphStyle(
+                        "ParameterTableHeading", parent=s_h2, keepWithNext=True,
+                    )
                     param_heading = (
                         f"Parameter Table — Item-Response Probabilities ({report_sol['label_tag']})"
                         if report_sol is not None
                         else "Parameter Table"
                     )
-                    story.append(Paragraph(param_heading, s_h2))
+                    story.append(Paragraph(param_heading, heading_style))
                     if report_sol is not None:
                         df = active_result_df.copy()
                         if "Class" not in df.columns:
@@ -709,17 +740,47 @@ class RAPID(ABC):
                         df = df.reset_index(drop=True)
                     else:
                         df = active_result_df.reset_index(drop=True)
-                    rows = [list(df.columns)]
-                    for _, row in df.iterrows():
-                        rows.append([
-                            f"{v:.4f}" if isinstance(v, float) else str(v)
-                            for v in row
-                        ])
-                    col_w = (PAGE_W - 2*inch) / len(rows[0])
-                    t = Table(rows, colWidths=[col_w] * len(rows[0]))
+
+                    formatters = (
+                        _logistic_result_formatters() if model.model_type == "logistic" else {}
+                    )
+                    rows = [[
+                        Paragraph(escape(str(column)), parameter_header)
+                        for column in df.columns
+                    ]]
+                    for row in df.itertuples(index=False, name=None):
+                        cells = []
+                        for column, value in zip(df.columns, row):
+                            if column in formatters:
+                                display = formatters[column](value)
+                            else:
+                                display = f"{value:.4f}" if isinstance(value, float) else str(value)
+                            cells.append(Paragraph(escape(display), parameter_cell))
+                        rows.append(cells)
+
+                    weights = [
+                        2 if column in ("Variable", "Feature", "Class") else 1
+                        for column in df.columns
+                    ]
+                    table_width = PAGE_W - 2 * inch - 12
+                    minimum_widths = [
+                        stringWidth(str(column), parameter_header.fontName,
+                                    parameter_header.fontSize) + 14
+                        for column in df.columns
+                    ]
+                    remaining_width = table_width - sum(minimum_widths)
+                    if remaining_width >= 0:
+                        widths = [
+                            minimum + remaining_width * weight / sum(weights)
+                            for minimum, weight in zip(minimum_widths, weights)
+                        ]
+                    else:
+                        widths = [table_width * weight / sum(weights) for weight in weights]
+                    t = Table(rows, colWidths=widths, repeatRows=1)
                     t.setStyle(_tbl_style())
                     story.append(t)
                     story.append(Spacer(1, 0.15*inch))
+
 
                 # ── Grid results (LCA / clustering) ──────────────────────────
                 if hasattr(model, 'grid_results') and model.grid_results is not None:
@@ -916,16 +977,52 @@ class RAPID(ABC):
 
                 # ── Validation log ────────────────────────────────────────────
                 if model._validation_log:
-                    story.append(Paragraph("Validation Log", s_h2))
+                    validation_heading = ParagraphStyle(
+                        "ValidationLogHeading", parent=s_h2, keepWithNext=True,
+                    )
+                    validation_entry = ParagraphStyle(
+                        "ValidationLogEntry", parent=s_body, keepWithNext=True,
+                    )
+                    story.append(Paragraph("Validation Log", validation_heading))
                     for i, entry in enumerate(model._validation_log, 1):
+                        results = entry.get('results', {})
                         story.append(Paragraph(
                             f"Validation {i} — {entry.get('timestamp', '')}",
-                            s_body
+                            validation_entry if results else s_body,
                         ))
-                        for k, v in entry.get('results', {}).items():
+                        for step in entry.get('execution_log', []):
                             story.append(Paragraph(
-                                f"  {k}: {str(v)[:300]}", s_note
+                                escape(f"Executed {step['operation']}: {step['status']}"),
+                                s_note,
                             ))
+                        for k, v in results.items():
+                            if k == 'external' and isinstance(v, dict):
+                                story.append(Paragraph("External validation", s_note))
+                                for metric, value in v.items():
+                                    story.append(Paragraph(
+                                        escape(f"{metric}: {value}"), s_note,
+                                    ))
+                            elif k == 'subgroups' and isinstance(v, dict):
+                                story.append(Paragraph("Subgroup analysis", s_note))
+                                for group, metrics in v.items():
+                                    if isinstance(metrics, dict):
+                                        n = metrics.get('n', 'not available')
+                                        story.append(Paragraph(
+                                            escape(f"{group}: n={n}"), s_note,
+                                        ))
+                                        for metric, value in metrics.items():
+                                            if metric != 'n':
+                                                story.append(Paragraph(
+                                                    escape(f"{metric}: {value}"), s_note,
+                                                ))
+                                    else:
+                                        story.append(Paragraph(
+                                            escape(f"{group}: {metrics}"), s_note,
+                                        ))
+                            else:
+                                story.append(Paragraph(
+                                    escape(f"{k}: {str(v)[:300]}"), s_note,
+                                ))
                     story.append(Spacer(1, 0.1*inch))
 
                 # ── Decision ──────────────────────────────────────────────
@@ -1073,13 +1170,9 @@ class RAPID(ABC):
                     hdr = ["Metric"] + [m.model_id for m in models]
                     rows = [hdr]
                     for key in all_keys:
-                        row = [key]
+                        row = [_METRIC_LABELS.get(key, key)]
                         for m_met in resolved_metrics_by_model:
                             v = m_met.get(key, None)
-                            row.append(
-                                f"{v:.4f}" if isinstance(v, float)
-                                else str(v) if v is not None else "—"
-                            )
                         rows.append(row)
                     col_w = (PAGE_W - 2*inch) / len(hdr)
                     t = Table(rows, colWidths=[col_w] * len(hdr))
@@ -1183,7 +1276,7 @@ class RAPID(ABC):
         Args:
             data: Input DataFrame in ARC format.
             model: Model type identifier.
-                Options: "logistic", "survival_cox", "survival_km", "glm",
+                Options: "logistic", "survival", "glm",
                         "lca", "decision_tree", "random_forest", "xgboost",
                         "lightgbm", "catboost", "lasso", "ridge",
                         "elastic_net", "svm", "logistic_l2", "kmeans",
@@ -1242,7 +1335,7 @@ class RAPID(ABC):
 
         if model in ["logistic", "glm"]:
             instance._register_library("statsmodels")
-        elif model in ["survival_cox", "survival_km"]:
+        elif model == "survival":
             instance._register_library("lifelines")
         elif model in ["lca"]:
             instance._register_library("stepmix")
@@ -1285,7 +1378,7 @@ class RAPID(ABC):
         threshold: Union[float, str] = 0.5,
         recalibrate: bool = False,
         recalibrate_on: str = "train",
-    ) -> "RAPID":
+    ) -> None:
         """
         Train the model and compute evaluation metrics.
 
@@ -1353,7 +1446,7 @@ class RAPID(ABC):
                 - "test": held-out test set (only when test_size is set).
 
         Returns:
-            self for method chaining.
+            None.
 
         Raises:
             ValueError: If parameters are invalid or state is incorrect.
@@ -1453,6 +1546,16 @@ class RAPID(ABC):
         # ── Step 4: Calculate metrics ─────────────────────────────────────
         self.metrics = self._calculate_metrics(metrics)
 
+        # Retain counts, adding percentages when the sample size is known.
+        info = getattr(self, "model_info", None)
+        if isinstance(info, dict):
+            n_obs = info.get("N_observations")
+            if isinstance(n_obs, (int, float)) and n_obs > 0:
+                for name in ("N_events", "N_censored"):
+                    count = info.get(name)
+                    if isinstance(count, (int, float)):
+                        info[f"{name}_pct"] = 100.0 * count / n_obs
+
         # ── Recalibration (after metrics) ─────────────────────────────────
         if recalibrate and _is_classifier and self.fitted_model is not None:
             if recalibrate_on == "train" and self.X_train_full is not None:
@@ -1500,7 +1603,6 @@ class RAPID(ABC):
             self.bootstrap_results = self._validate_bootstrap(n_iterations)
 
         self._transition_to(self._STATE_FITTED)
-        return self
 
     
     def summary(
@@ -1521,7 +1623,9 @@ class RAPID(ABC):
 
         Args:
             table_format: "full" or "short". Ignored in compare mode.
-            plots: List of plot names. Ignored in compare mode.
+            plots: List of plot names. Use [] to suppress summary plots.
+                By default, logistic regression displays its residual diagnostics.
+                Ignored in compare mode.
             compare: Optional list of additional RAPID instances to
                 compare against self. Self is always the reference.
                 All models must be fitted and from the same family.
@@ -1627,7 +1731,7 @@ class RAPID(ABC):
             # ======================================================================
             # 1. MODEL INFORMATION
             # ======================================================================
-            if hasattr(self, 'model_info') and self.model_info:
+             if hasattr(self, 'model_info') and self.model_info:
                 print("=" * 80)
                 print("MODEL INFORMATION")
                 print("=" * 80)
@@ -1639,14 +1743,65 @@ class RAPID(ABC):
                     columns=["Key", "Value"]
                 )
 
-                # Formata valores: float → 4 casas decimais, outros → str
-                def _fmt(v):
-                    if isinstance(v, float):
-                        return f"{v:.4f}"
-                    return str(v)
+                # Format generic model metadata as readable text.
+                def _fmt(value):
+                    return f"{value:.4f}" if isinstance(value, float) else str(value)
 
-                info_df["Value"] = info_df["Value"].apply(_fmt)
+                import textwrap
+                info_df["Value"] = info_df["Value"].apply(
+                    lambda value: textwrap.fill(
+                        _fmt(value), width=60,
+                        break_long_words=False, break_on_hyphens=False,
+                    )
+                )
                 print(info_df.to_string(index=False))
+                print()
+
+            if self.model_type == "logistic" and self.metrics:
+                from pandas import DataFrame
+
+                display_keys = (
+                    "sensitivity", "specificity", "recall", "precision", "f1", "ppv", "npv",
+                )
+                metrics_df = DataFrame(
+                    [
+                        (_METRIC_LABELS.get(key, key), f"{self.metrics[key]:.4f}")
+                        for key in display_keys if key in self.metrics
+                    ],
+                    columns=["Metric", "Value"],
+                )
+                print("=" * 80)
+                print("FIT METRICS")
+                print("=" * 80)
+                print(metrics_df.to_string(index=False))
+                print()
+
+            # Validation results: each invocation remains separate.
+            if self._validation_log:
+                print("=" * 80)
+                print("VALIDATION RESULTS")
+                print("=" * 80)
+                for i, entry in enumerate(self._validation_log, 1):
+                    print(f"Validation {i} — {entry.get('timestamp', '')}")
+                    for step in entry.get('execution_log', []):
+                        print(f"  Executed {step['operation']}: {step['status']}")
+                    for name, result in entry.get('results', {}).items():
+                        print(f"  {name}:")
+                        if name == 'subgroups' and isinstance(result, dict):
+                            for group, group_metrics in result.items():
+                                if isinstance(group_metrics, dict):
+                                    n = group_metrics.get('n', 'not available')
+                                    print(f"    {group}: n={n}")
+                                    for metric, value in group_metrics.items():
+                                        if metric != 'n':
+                                            print(f"      {metric}: {value}")
+                                else:
+                                    print(f"    {group}: {group_metrics}")
+                        elif isinstance(result, dict):
+                            for metric, value in result.items():
+                                print(f"    {metric}: {value}")
+                        else:
+                            print(f"    {result}")
                 print()
 
             # ======================================================================
@@ -1815,18 +1970,27 @@ class RAPID(ABC):
         # ======================================================================
         plots_to_render = (
             self._displayed_plots
-            if (plots is not None or getattr(self, '_auto_display_default_plots', False))
+            if (
+                plots is not None
+                or getattr(self, '_auto_display_default_plots', False)
+                or bool(getattr(self, '_summary_default_plots', ()))
+            )
             else []
         )
         for plot in plots_to_render:
-            if plot in self.plots_map:
-                plot_fn = self.plots_map[plot]
-                fig = plot_fn(k=k) if k is not None else plot_fn()
-                if isinstance(fig, list):
-                    for f in fig:
-                        f.show()
-                else:
-                    fig.show()
+            if plot not in self.plots_map:
+                available = sorted(self.plots_map)
+                raise ValueError(
+                    f"Unknown plot '{plot}'. Available plots for {self.model_type}: "
+                    f"{', '.join(available) if available else '(none)'}."
+                )
+            plot_fn = self.plots_map[plot]
+            fig = plot_fn(k=k) if k is not None else plot_fn()
+            if isinstance(fig, list):
+                for f in fig:
+                    f.show()
+            else:
+                fig.show()
 
     def save(self) -> "RAPID":
         """
@@ -1941,15 +2105,21 @@ class RAPID(ABC):
         """
         Validate the trained model using independent external data.
 
-        Reserved for performance assessment on independent datasets —
-        analogous to a TEST set in ML (TRAIN / VALIDATION / TEST split).
+        Pass data that was held apart from model fitting and selection,
+        such as observations from another site or a later time period.
+        Supply the outcome and predictors expected by the fitted model.
 
         Each call is accumulated in self._validation_log, allowing
         multiple validations (different datasets, different parameters)
         to be recorded and included in report().
 
-        Bootstrap confidence intervals are computed during fit()
-        via bootstrap=True, not here.
+        Use fit(bootstrap=True) for bootstrap confidence intervals and
+        fit(cross_validation=True) for cross-validation on the fitting data.
+
+        Example:
+            model.fit()
+            results = model.validation(external_data=external_df)
+            external_metrics = results["external"]
 
         Can be called any time after fit(). Does not require summary()
         to have been called first.
@@ -1973,6 +2143,13 @@ class RAPID(ABC):
             ValueError: If model has not been fitted yet.
         """
         self._check_state(self._STATE_FITTED, "validation")
+
+        if (external_data is None and not sensitivity and not subgroups
+                and not net_benefit):
+            raise ValueError(
+                "validation() requires at least one operation: "
+                "external_data, sensitivity=True, subgroups, or net_benefit=True."
+            )
 
         from datetime import datetime
 
@@ -1998,8 +2175,19 @@ class RAPID(ABC):
         if net_benefit:
             validation_results['net_benefit'] = self._validate_net_benefit()
 
+        # Record exactly which requested operations executed and whether
+        # each returned a result. The underlying validation is unchanged.
+        execution_log = [
+            {
+                'operation': operation,
+                'status': 'result returned' if result is not None else 'no result returned',
+            }
+            for operation, result in validation_results.items()
+        ]
+
         # Accumulate in validation log
         log_entry = {
+            'execution_log': execution_log,
             'timestamp':     datetime.now().isoformat(),
             'external_data': str(type(external_data).__name__) if external_data is not None else None,
             'sensitivity':   sensitivity,
@@ -2034,12 +2222,13 @@ class RAPID(ABC):
 
         Args:
             models: List of fitted RAPID instances to include.
-                Single model: RAPID.report(models=[model])
-                Multiple:     RAPID.report(models=[m1, m2, m3])
+                Single model: model.report()
+                Multiple:     model.report(models=[m1, m2, m3])
             format: List of output formats. Options: "pdf", "csv", "png".
                 Default ["pdf"].
 
         Raises:
+            TypeError: If models contains anything other than RAPID instances.
             ValueError: If any model is not fitted, models list is empty,
                 or models are from different families.
         """
@@ -2050,6 +2239,13 @@ class RAPID(ABC):
         # Default: report self only
         if models is None:
             models = [self]
+        elif not isinstance(models, (list, tuple)) or any(
+            not isinstance(model, RAPID) for model in models
+        ):
+            raise TypeError(
+                "report(models=...) requires a list of fitted RAPID instances, "
+                "such as models=[model]. Model IDs are not accepted."
+            )
         elif not models:
             raise ValueError(
                 "models list is empty. "
