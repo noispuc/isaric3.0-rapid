@@ -1067,6 +1067,43 @@ def _line_with_ci_plotly(
     return fig
 
 
+def _prepare_binned_residual_arrays(bin_centers, mean_residuals, lower_bound, upper_bound, n_per_bin):
+    """Filter nonfinite entries and sort by bin_centers ascending without fabricating CIs."""
+    x = np.asarray(bin_centers, dtype=float).ravel()
+    y = np.asarray(mean_residuals, dtype=float).ravel()
+    lo = np.asarray(lower_bound, dtype=float).ravel()
+    hi = np.asarray(upper_bound, dtype=float).ravel()
+    n_arr = (
+        np.asarray(n_per_bin, dtype=int).ravel()
+        if n_per_bin is not None
+        else None
+    )
+
+    # Sort all entries with finite bin_centers ascending so polygons never self-cross
+    finite_x = np.isfinite(x)
+    order = np.argsort(x[finite_x], kind="mergesort")
+    x = x[finite_x][order]
+    y = y[finite_x][order]
+    lo = lo[finite_x][order]
+    hi = hi[finite_x][order]
+    if n_arr is not None:
+        n_arr = n_arr[finite_x][order]
+
+    # Points mask (includes singleton bins with finite mean_residual even if SE is NaN)
+    valid_pts = np.isfinite(y)
+    # Confidence band mask (only finite lower/upper bounds; no fabricated/NaN vertices)
+    valid_band = np.isfinite(lo) & np.isfinite(hi)
+
+    return (
+        x[valid_pts],
+        y[valid_pts],
+        n_arr[valid_pts] if n_arr is not None else None,
+        x[valid_band],
+        lo[valid_band],
+        hi[valid_band],
+    )
+
+
 def _binned_residuals_plotly(
     bin_centers, mean_residuals, lower_bound, upper_bound,
     n_per_bin, title, xaxis_title, yaxis_title, color, height, width
@@ -1074,31 +1111,46 @@ def _binned_residuals_plotly(
     """Build Plotly binned residual plot."""
     import plotly.graph_objs as go
 
+    pts_x, pts_y, pts_n, band_x, band_lo, band_hi = _prepare_binned_residual_arrays(
+        bin_centers, mean_residuals, lower_bound, upper_bound, n_per_bin
+    )
+
     fig = go.Figure()
 
-    # Faixa de confiança (upper + lower, preenchida)
-    fig.add_trace(go.Scatter(
-        x=list(bin_centers) + list(bin_centers)[::-1],
-        y=list(upper_bound) + list(lower_bound)[::-1],
-        fill='toself',
-        fillcolor='rgba(231, 111, 81, 0.15)',
-        line=dict(color='rgba(0,0,0,0)'),
-        hoverinfo='skip',
-        showlegend=False,
-        name='±2 SE'
-    ))
+    # Single contiguous ±2 SE band polygon across strictly finite, sorted bins
+    if len(band_x) >= 2:
+        fig.add_trace(go.Scatter(
+            x=np.concatenate([band_x, band_x[::-1]]).tolist(),
+            y=np.concatenate([band_hi, band_lo[::-1]]).tolist(),
+            fill='toself',
+            fillcolor='rgba(231, 111, 81, 0.15)',
+            line=dict(color='rgba(0,0,0,0)'),
+            hoverinfo='skip',
+            showlegend=False,
+            name='±2 SE'
+        ))
+    elif len(band_x) == 1:
+        fig.add_trace(go.Scatter(
+            x=[float(band_x[0]), float(band_x[0])],
+            y=[float(band_lo[0]), float(band_hi[0])],
+            mode='lines',
+            line=dict(color='rgba(231, 111, 81, 0.6)', width=3),
+            hoverinfo='skip',
+            showlegend=False,
+            name='±2 SE'
+        ))
 
     # Linha zero
     fig.add_hline(y=0, line_dash="dash", line_color="red", opacity=0.6)
 
     # Pontos médios
     hovertext = None
-    if n_per_bin is not None:
-        hovertext = [f"n={int(n)}" for n in n_per_bin]
+    if pts_n is not None:
+        hovertext = [f"n={int(n)}" for n in pts_n]
 
     fig.add_trace(go.Scatter(
-        x=bin_centers,
-        y=mean_residuals,
+        x=pts_x.tolist(),
+        y=pts_y.tolist(),
         mode='markers',
         marker=dict(color=color, size=10),
         name='Bins',
@@ -1622,24 +1674,39 @@ def _binned_residuals_matplotlib(
     n_per_bin, title, xaxis_title, yaxis_title, color, height, width
 ) -> plt.Figure:
     """Build Matplotlib binned residual plot."""
+    pts_x, pts_y, _, band_x, band_lo, band_hi = _prepare_binned_residual_arrays(
+        bin_centers, mean_residuals, lower_bound, upper_bound, n_per_bin
+    )
+
     fig, ax = plt.subplots(figsize=(width/100, height/100))
 
-    # Faixa de confiança
-    ax.fill_between(
-        bin_centers,
-        lower_bound,
-        upper_bound,
-        alpha=0.15,
-        color='#e76f51',
-        label='±2 SE'
-    )
+    # Faixa de confiança (somente bins finitos ordenados)
+    if len(band_x) >= 2:
+        ax.fill_between(
+            band_x,
+            band_lo,
+            band_hi,
+            alpha=0.15,
+            color='#e76f51',
+            label='±2 SE'
+        )
+    elif len(band_x) == 1:
+        ax.vlines(
+            band_x[0],
+            band_lo[0],
+            band_hi[0],
+            color='#e76f51',
+            linewidth=3,
+            alpha=0.6,
+            label='±2 SE'
+        )
 
     # Linha zero
     ax.axhline(y=0, color='red', linestyle='--', linewidth=1, alpha=0.6)
 
     # Pontos
     ax.scatter(
-        bin_centers, mean_residuals,
+        pts_x, pts_y,
         color=color, s=60, zorder=5, label='Bins'
     )
 

@@ -267,15 +267,15 @@ def test_binned_residuals(
         Dictionary with:
         - 'bin_centers': mean predicted probability per bin.
         - 'mean_residuals': mean residual per bin.
-        - 'se': standard error per bin.
+        - 'se': standard error per bin (NaN when bin has fewer than 2 observations).
         - 'n_per_bin': number of observations per bin.
-        - 'lower_bound': mean_residuals - 2*se.
-        - 'upper_bound': mean_residuals + 2*se.
+        - 'lower_bound': -2*se (reference band centered at 0).
+        - 'upper_bound': +2*se (reference band centered at 0).
     """
-    y_true = np.asarray(y_true).ravel()
-    y_prob = np.asarray(y_prob).ravel()
+    y_true = np.asarray(y_true, dtype=float).ravel()
+    y_prob = np.asarray(y_prob, dtype=float).ravel()
 
-    # Bin edges based on quantiles (uniform bins in probability space)
+    # Bin edges in probability space
     edges = np.linspace(0, 1, n_bins + 1)
     # Evita extremos idênticos
     bin_idx = np.digitize(y_prob, edges[1:-1])
@@ -300,20 +300,23 @@ def test_binned_residuals(
 
         bin_centers.append(float(y_prob[mask].mean()))
         mean_residuals.append(float(residuals[mask].mean()))
-        # SE do resíduo médio
-        se = float(residuals[mask].std(ddof=1) / np.sqrt(n))
+        # Standard error requires at least 2 observations; do not fabricate SE for n=1
+        if n >= 2:
+            se = float(residuals[mask].std(ddof=1) / np.sqrt(n))
+        else:
+            se = np.nan
         ses.append(se)
         ns.append(n)
 
-    bin_centers = np.array(bin_centers)
-    mean_residuals = np.array(mean_residuals)
-    ses = np.array(ses)
+    bin_centers = np.array(bin_centers, dtype=float)
+    mean_residuals = np.array(mean_residuals, dtype=float)
+    ses = np.array(ses, dtype=float)
 
     return {
         'bin_centers': bin_centers,
         'mean_residuals': mean_residuals,
         'se': ses,
-        'n_per_bin': np.array(ns),
-        'lower_bound': mean_residuals - 2 * ses,
-        'upper_bound': mean_residuals + 2 * ses,
+        'n_per_bin': np.array(ns, dtype=int),
+        'lower_bound': -2.0 * ses,
+        'upper_bound': 2.0 * ses,
     }

@@ -275,6 +275,8 @@ class Survival(RAPID):
         formula: Optional[str] = None,
         target_time: Optional[float] = None,
         group_var: Optional[str] = None,
+        censoring_var: Optional[str] = None,
+        training_categories: Optional[Dict[str, set]] = None,
         **kwargs
     ):
         # Cox (primary)
@@ -285,12 +287,14 @@ class Survival(RAPID):
         self.model_data       = model_data
         self.duration_var     = duration_var
         self.event_var        = event_var
+        self.censoring_var    = censoring_var
         self.independent_vars = independent_vars
         self.labels           = labels
         self.time_unit        = time_unit
         self.formula          = formula
         self.target_time      = target_time
         self.group_var        = group_var
+        self._training_categories = training_categories or {}
 
         self.model_type = "survival"
 
@@ -401,6 +405,31 @@ class Survival(RAPID):
 
         km_model_config = KaplanMeierFitter()
 
+        # Record censoring_var only when it was used to derive _event_computed
+        censoring_var_used = (
+            censoring_var
+            if (censoring_var is not None and event_var is None)
+            else None
+        )
+
+        # Record observed training categories for categorical predictors
+        raw_predictors = list(independent_vars or [])
+        if not raw_predictors and formula_used:
+            from formulaic import Formula
+            raw_predictors = sorted(Formula(formula_used).required_variables)
+        training_categories = {}
+        for col in raw_predictors:
+            if col in model_data.columns:
+                dtype = model_data[col].dtype
+                if (
+                    dtype == "object"
+                    or isinstance(dtype, pd.CategoricalDtype)
+                    or pd.api.types.is_string_dtype(dtype)
+                ):
+                    training_categories[col] = set(
+                        model_data[col].dropna().unique().tolist()
+                    )
+
         return cls(
             cox_model=cox_model,
             km_model_config=km_model_config,
@@ -413,6 +442,8 @@ class Survival(RAPID):
             formula=formula_used,
             target_time=target_time_used,
             group_var=group_var,
+            censoring_var=censoring_var_used,
+            training_categories=training_categories,
         )
 
     # ======================================================================
@@ -748,12 +779,21 @@ class Survival(RAPID):
     def _validate_external(self, external_data):
         """Validate Cox model on external independent dataset."""
         from isaric.validation.external import validate_survival
+
+        raw_predictors = list(self.independent_vars or [])
+        if not raw_predictors and self.formula:
+            from formulaic import Formula
+            raw_predictors = sorted(Formula(self.formula).required_variables)
+
         return validate_survival(
             fitted_model=self.fitted_model,
             external_data=external_data,
             duration_var=self.duration_var,
             event_var=self.event_var,
             target_time=self.target_time,
+            required_columns=raw_predictors,
+            censoring_var=getattr(self, "censoring_var", None),
+            training_categories=getattr(self, "_training_categories", None),
         )
 
     def _validate_bootstrap(self, n_iterations=1000):
@@ -864,10 +904,11 @@ class Survival(RAPID):
             data=self.model_data,
             duration_var=self.duration_var,
             event_var=self.event_var,
-            group_col=self.group_var,          # was: group_var (wrong param name)
+            group_col=self.group_var,
             title=f"Survival by {self.group_var}",
             xaxis_title=f"Time ({self.time_unit})",
             backend=backend,
+            kmf_dict=getattr(self, "km_by_group", None),
         )
 
     def _schoenfeld_residuals(self, backend="plotly"):

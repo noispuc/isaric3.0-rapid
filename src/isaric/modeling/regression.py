@@ -223,6 +223,10 @@ def _prepare_data_from_formula(
     """
     Prepare y and X from a formula string.
 
+    Preserves the formulaic ModelSpec on X (X.model_spec) and y
+    (y.attrs['model_spec']) so external validation can reconstruct exact
+    training design matrices without refitting preprocessing.
+
     Args:
         data: Input DataFrame.
         formula: Formula string (e.g., "outcome ~ age + sex").
@@ -232,8 +236,9 @@ def _prepare_data_from_formula(
     """
     from formulaic import model_matrix
 
-    y, X = model_matrix(formula, data)
-    y = y.iloc[:, 0]
+    y_mat, X = model_matrix(formula, data)
+    y = y_mat.iloc[:, 0]
+    y.attrs["model_spec"] = y_mat.model_spec
 
     return y, X
 
@@ -508,6 +513,8 @@ class LogisticRegression(RAPID):
         independent_vars: List[str],
         labels: Optional[Dict[str, str]] = None,
         formula: Optional[str] = None,
+        link: str = "logit",
+        training_categories: Optional[Dict[str, set]] = None,
         **kwargs
     ):
         """
@@ -521,6 +528,8 @@ class LogisticRegression(RAPID):
             independent_vars: Predictor variable names.
             labels: Dictionary for variable display labels.
             formula: Patsy-style formula string (optional).
+            link: Link function used ("logit", "probit", "cloglog").
+            training_categories: Observed training levels per categorical predictor.
         """
         self._model = model
         self.X = X
@@ -529,6 +538,12 @@ class LogisticRegression(RAPID):
         self.independent_vars = independent_vars
         self.labels = labels
         self.formula = formula
+        self.link = link
+        self._x_model_spec = getattr(X, "model_spec", None)
+        self._y_model_spec = (
+            y.attrs.get("model_spec") if hasattr(y, "attrs") else None
+        )
+        self._training_categories = training_categories or {}
         self.model_type = "logistic"
         self.fitted_model = None
         self.result_df = None
@@ -620,6 +635,26 @@ class LogisticRegression(RAPID):
         if formula is None and dependent_var and independent_vars:
             formula = f"{dependent_var} ~ {' + '.join(independent_vars)}"
 
+        # Record observed training categories for categorical predictors
+        training_categories = {}
+        x_spec = getattr(X, "model_spec", None)
+        raw_predictors = (
+            sorted(x_spec.required_variables)
+            if x_spec is not None
+            else list(independent_vars or [])
+        )
+        for col in raw_predictors:
+            if col in data.columns:
+                dtype = data[col].dtype
+                if (
+                    dtype == "object"
+                    or isinstance(dtype, pd.CategoricalDtype)
+                    or pd.api.types.is_string_dtype(dtype)
+                ):
+                    training_categories[col] = set(
+                        data[col].dropna().unique().tolist()
+                    )
+
         return cls(
             model=model_config,
             X=X,
@@ -628,6 +663,8 @@ class LogisticRegression(RAPID):
             independent_vars=independent_vars,
             labels=labels,
             formula=formula,
+            link=link,
+            training_categories=training_categories,
             **params
         )
 
@@ -661,19 +698,19 @@ class LogisticRegression(RAPID):
         )
 
     def _calibration_plot(self, backend="plotly"):
-        """Generate calibration curve plot."""
+        """Generate calibration curve plot with 95% Wilson score binomial CIs."""
         from isaric.visualization.lineplots import line_with_ci
-        from isaric.modelevaluation.calibration import calibration_curve
+        from isaric.modelevaluation.calibration import calibration_curve_wilson_ci
         import pandas as pd
 
         y_prob = self.fitted_model.predict(self.X)
-        calib = calibration_curve(self.y, y_prob)
+        calib = calibration_curve_wilson_ci(self.y, y_prob)
 
         data = pd.DataFrame({
             'predicted': calib['mean_predicted'],
             'observed': calib['fraction_positive'],
-            'ci_lower': calib['fraction_positive'] * 0.9,
-            'ci_upper': calib['fraction_positive'] * 1.1,
+            'ci_lower': calib['ci_lower'],
+            'ci_upper': calib['ci_upper'],
         })
 
         fig = line_with_ci(
@@ -682,7 +719,7 @@ class LogisticRegression(RAPID):
             y_col='observed',
             ci_lower_col='ci_lower',
             ci_upper_col='ci_upper',
-            title="Calibration Curve - Logistic Regression",
+            title="Calibration Curve - Logistic Regression (95% Wilson CI)",
             xaxis_title="Predicted Probability",
             yaxis_title="Observed Proportion",
             backend=backend
@@ -855,6 +892,9 @@ class LogisticRegression(RAPID):
             dependent_var=self.dependent_var,
             independent_vars=self.independent_vars,
             add_const=True,
+            x_model_spec=getattr(self, "_x_model_spec", None),
+            y_model_spec=getattr(self, "_y_model_spec", None),
+            training_categories=getattr(self, "_training_categories", None),
         )
 
     def _validate_bootstrap(self, n_iterations=1000):

@@ -111,12 +111,15 @@ def compare_survival_curves(
     colors: Optional[List[str]] = None,
     height: int = 500,
     width: int = 700,
-    backend: str = "plotly"
+    backend: str = "plotly",
+    kmf_dict: Optional[dict] = None,
 ):
     """
     Compare survival curves between multiple groups.
 
-    Plots Kaplan-Meier curves for each subgroup to compare survival.
+    Plots Kaplan-Meier step curves for each subgroup to compare survival.
+    When kmf_dict is provided (mapping group label to pre-fitted
+    KaplanMeierFitter), it is plotted directly without refitting.
 
     Args:
         data: Input DataFrame.
@@ -131,6 +134,7 @@ def compare_survival_curves(
         height: Figure height in pixels.
         width: Figure width in pixels.
         backend: "plotly" or "matplotlib".
+        kmf_dict: Optional dict of {label: fitted KaplanMeierFitter}.
 
     Returns:
         Plotly Figure or Matplotlib Figure.
@@ -138,29 +142,32 @@ def compare_survival_curves(
     Raises:
         ValueError: If required columns are not found or backend invalid.
     """
-    for col in [duration_var, event_var, group_col]:
-        if col not in data.columns:
-            raise ValueError(f"Column '{col}' not found in DataFrame.")
-
-    if group_values is None:
-        group_values = data[group_col].unique().tolist()
-
     if colors is None:
         colors = ['#2a9d8f', '#e76f51', '#264653', '#e9c46a', '#f4a261']
 
-    # Fit KMF for each group
-    kmf_dict = {}
-    kmf = KaplanMeierFitter()
+    if kmf_dict is None:
+        for col in [duration_var, event_var, group_col]:
+            if col not in data.columns:
+                raise ValueError(f"Column '{col}' not found in DataFrame.")
 
-    for group in group_values:
-        group_data = data[data[group_col] == group]
-        if len(group_data) > 0:
-            kmf.fit(
-                group_data[duration_var],
-                event_observed=group_data[event_var],
-                label=str(group)
+        if group_values is None:
+            group_values = sorted(
+                data[group_col].dropna().unique().tolist(),
+                key=lambda x: str(x),
             )
-            kmf_dict[str(group)] = kmf
+
+        # Fit an independent KaplanMeierFitter instance per group
+        kmf_dict = {}
+        for group in group_values:
+            group_data = data[data[group_col] == group]
+            if len(group_data) > 0:
+                kmf = KaplanMeierFitter()
+                kmf.fit(
+                    group_data[duration_var],
+                    event_observed=group_data[event_var],
+                    label=str(group)
+                )
+                kmf_dict[str(group)] = kmf
 
     if backend == "plotly":
         return _compare_survival_plotly(
@@ -283,12 +290,12 @@ def _kaplan_meier_plotly(
             hoverinfo='skip',
         ))
 
-    # Survival curve
+    # Survival curve (right-continuous Kaplan-Meier step function)
     fig.add_trace(go.Scatter(
         x=times,
         y=surv,
         mode='lines',
-        line=dict(color=color, width=2),
+        line=dict(color=color, width=2, shape='hv'),
         name='Survival',
         hovertemplate='Time: %{x:.1f}<br>Survival: %{y:.3f}<extra></extra>',
     ))
@@ -323,7 +330,7 @@ def _compare_survival_plotly(
             x=kmf.survival_function_.index,
             y=kmf.survival_function_.iloc[:, 0].values,
             mode='lines',
-            line=dict(color=colors[i % len(colors)], width=2),
+            line=dict(color=colors[i % len(colors)], width=2, shape='hv'),
             name=label,
             hovertemplate=f'Group: {label}<br>Time: %{{x:.1f}}<br>Survival: %{{y:.3f}}<extra></extra>'
         ))
@@ -405,7 +412,7 @@ def _kaplan_meier_matplotlib(
             label='95% CI',
         )
 
-    ax.plot(times, surv, color=color, linewidth=2, label='Survival')
+    ax.step(times, surv, where='post', color=color, linewidth=2, label='Survival')
     ax.set_xlabel(xaxis_title)
     ax.set_ylabel(yaxis_title)
     ax.set_title(title)
@@ -432,9 +439,10 @@ def _compare_survival_matplotlib(
     fig, ax = plt.subplots(figsize=(width/100, height/100))
     
     for i, (label, kmf) in enumerate(kmf_dict.items()):
-        ax.plot(
+        ax.step(
             kmf.survival_function_.index,
             kmf.survival_function_.iloc[:, 0].values,
+            where='post',
             color=colors[i % len(colors)],
             linewidth=2,
             label=label

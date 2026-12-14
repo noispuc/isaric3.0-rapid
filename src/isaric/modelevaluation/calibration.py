@@ -69,6 +69,86 @@ def calibration_curve(
     }
 
 
+def calibration_curve_wilson_ci(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    n_bins: int = 10,
+    strategy: str = "quantile",
+    confidence: float = 0.95,
+) -> Dict[str, np.ndarray]:
+    """
+    Compute binary calibration curve with Wilson score binomial confidence intervals.
+
+    Uses the same binning edges as scikit-learn's calibration_curve (uniform or
+    quantile) and computes exact per-bin counts (n_b, k_b) to construct
+    two-sided Wilson score intervals (Wilson 1927; Brown, Cai & DasGupta 2001)
+    for each bin's observed event proportion. Wilson intervals are closed-form,
+    guaranteed to lie within [0, 1], and behave reliably even at extreme
+    proportions (0 or 1) or small bin counts.
+
+    Args:
+        y_true: True binary labels (0/1).
+        y_prob: Predicted probabilities in [0, 1].
+        n_bins: Number of bins (default 10).
+        strategy: Binning strategy: "uniform" or "quantile".
+        confidence: Confidence level in (0, 1) (default 0.95).
+
+    Returns:
+        Dictionary with 'mean_predicted', 'fraction_positive', 'ci_lower',
+        'ci_upper', 'n_per_bin', and 'ci_method' ('wilson').
+    """
+    if strategy not in ("uniform", "quantile"):
+        raise ValueError(
+            f"strategy must be 'uniform' or 'quantile'. Received: {strategy}"
+        )
+    if not (0.0 < confidence < 1.0):
+        raise ValueError(
+            f"confidence must be strictly between 0 and 1. Received: {confidence}"
+        )
+
+    y_true_arr = np.asarray(y_true, dtype=float).ravel()
+    y_prob_arr = np.asarray(y_prob, dtype=float).ravel()
+    valid = np.isfinite(y_true_arr) & np.isfinite(y_prob_arr)
+    y_true_arr = y_true_arr[valid]
+    y_prob_arr = y_prob_arr[valid]
+
+    if strategy == "quantile":
+        quantiles = np.linspace(0.0, 1.0, n_bins + 1)
+        bins = np.percentile(y_prob_arr, quantiles * 100.0)
+    else:
+        bins = np.linspace(0.0, 1.0, n_bins + 1)
+
+    binids = np.searchsorted(bins[1:-1], y_prob_arr)
+    bin_sums = np.bincount(binids, weights=y_prob_arr, minlength=len(bins))
+    bin_true = np.bincount(binids, weights=y_true_arr, minlength=len(bins))
+    bin_total = np.bincount(binids, minlength=len(bins))
+
+    nonzero = bin_total != 0
+    n_per_bin = bin_total[nonzero].astype(int)
+    mean_predicted = bin_sums[nonzero] / n_per_bin
+    fraction_positive = bin_true[nonzero] / n_per_bin
+
+    # Wilson score binomial confidence interval
+    z = float(stats.norm.ppf(1.0 - (1.0 - confidence) / 2.0))
+    z2 = z * z
+    n_f = n_per_bin.astype(float)
+    p_hat = fraction_positive
+    denom = 1.0 + z2 / n_f
+    center = (p_hat + z2 / (2.0 * n_f)) / denom
+    half_width = (z / denom) * np.sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n_f)) / n_f)
+    ci_lower = np.clip(center - half_width, 0.0, 1.0)
+    ci_upper = np.clip(center + half_width, 0.0, 1.0)
+
+    return {
+        'mean_predicted': mean_predicted,
+        'fraction_positive': fraction_positive,
+        'ci_lower': ci_lower,
+        'ci_upper': ci_upper,
+        'n_per_bin': n_per_bin,
+        'ci_method': 'wilson',
+    }
+
+
 def binned_calibration(
     y_true: np.ndarray,
     y_prob: np.ndarray,
