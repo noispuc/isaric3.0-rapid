@@ -17,10 +17,170 @@ Techniques:
 
 import pandas as pd
 import numpy as np
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 import plotly.graph_objs as go
+from plotly.subplots import make_subplots
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 from lifelines import KaplanMeierFitter
+
+
+def _hex_to_rgba(color: str, alpha: float = 0.15) -> str:
+    """Convert hex color (e.g. '#2a9d8f') to rgba string with given alpha."""
+    if isinstance(color, str) and color.startswith('#') and len(color) == 7:
+        r = int(color[1:3], 16)
+        g = int(color[3:5], 16)
+        b = int(color[5:7], 16)
+        return f"rgba({r}, {g}, {b}, {alpha})"
+    return f"rgba(42, 157, 143, {alpha})"
+
+
+def _step_post_xy(x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Expand right-continuous step coordinates (where='post' / shape='hv') into
+    explicit axis-aligned vertices for filled confidence-band polygons.
+    """
+    x_arr = np.asarray(x, dtype=float)
+    y_arr = np.asarray(y, dtype=float)
+    mask = np.isfinite(x_arr) & np.isfinite(y_arr)
+    x_arr = x_arr[mask]
+    y_arr = y_arr[mask]
+    n = len(x_arr)
+    if n <= 1:
+        return x_arr, y_arr
+    sx = np.empty(2 * n - 1, dtype=float)
+    sy = np.empty(2 * n - 1, dtype=float)
+    sx[0] = x_arr[0]
+    sx[1::2] = x_arr[1:]
+    sx[2::2] = x_arr[1:]
+    sy[0::2] = y_arr
+    sy[1::2] = y_arr[:-1]
+    return sx, sy
+
+
+def _default_risk_table_ticks(kmf_dict: Dict[str, KaplanMeierFitter]) -> List[float]:
+    """Generate clean, deterministic time ticks shared across KM plots and risk tables."""
+    max_times = [
+        float(kmf.event_table.index.max())
+        for kmf in kmf_dict.values()
+        if hasattr(kmf, 'event_table') and not kmf.event_table.empty
+    ]
+    if not max_times:
+        return [0.0]
+    max_time = max(max_times)
+    if max_time <= 0.0:
+        return [0.0]
+
+    locator = MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10])
+    raw_ticks = locator.tick_values(0.0, max_time)
+    ticks = [float(t) for t in raw_ticks if 0.0 <= t <= max_time + 1e-12]
+    if not ticks or ticks[0] > 1e-12:
+        ticks.insert(0, 0.0)
+    if len(ticks) < 2:
+        ticks = [float(t) for t in np.linspace(0.0, max_time, 5)]
+    return ticks
+
+
+def _format_tick_label(val: float) -> str:
+    """Format numeric time tick cleanly without trailing '.0' for integers."""
+    if abs(val - round(val)) < 1e-9:
+        return str(int(round(val)))
+    return f"{val:.1f}"
+
+
+def _format_logrank_p(p_value: Optional[float]) -> Optional[str]:
+    """Format log-rank p-value for plot title annotation."""
+    if p_value is None:
+        return None
+    try:
+        pval = float(p_value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(pval):
+        return None
+    return f"{pval:.2e}" if pval < 0.001 else f"{pval:.4f}"
+
+
+def compute_at_risk_table(
+    kmf_dict: Dict[str, KaplanMeierFitter],
+    time_points: Optional[List[float]] = None,
+    at_risk_count_from_start_of_period: bool = False,
+) -> pd.DataFrame:
+    """
+    Compute Kaplan-Meier At risk, Censored, and Events counts from fitted
+    KaplanMeierFitter.event_table without refitting or modifying models.
+
+    Counting convention (default ``at_risk_count_from_start_of_period=False``,
+    consistent with lifelines.plotting.add_at_risk_counts and KMunicate,
+    Morris et al., BMJ Open 2019):
+    - ``At risk``: subjects still at risk immediately *after* time t
+      (``at_risk - removed`` at the last event time <= t, i.e. T_i > t).
+    - ``Censored``: cumulative number censored at or before time t.
+    - ``Events``: cumulative number of observed events at or before time t.
+    Under this end-of-period convention, ``At risk + Censored + Events == N``
+    holds at every time point t (including t = 0) for standard right-censored
+    follow-up where all subjects enter at t = 0 (without delayed entry). For
+    delayed-entry (left-truncated) data, the sum equals the cumulative number
+    of subjects entered by time t, which may be less than the final sample size.
+
+    When ``at_risk_count_from_start_of_period=True``, ``At risk`` reports the
+    count entering the last event time <= t before removals at t.
+
+    Args:
+        kmf_dict: Mapping of group label -> fitted KaplanMeierFitter.
+        time_points: Time ticks at which to evaluate counts. Auto-generated
+            when None.
+        at_risk_count_from_start_of_period: See convention above (default False).
+
+    Returns:
+        DataFrame with MultiIndex (Group, Metric) where Metric cycles over
+        ['At risk', 'Censored', 'Events'] and columns equal to float time_points.
+    """
+    if time_points is None:
+        ticks = _default_risk_table_ticks(kmf_dict)
+    else:
+        ticks = [float(t) for t in time_points]
+
+    rows = []
+    index_tuples = []
+
+    for label, kmf in kmf_dict.items():
+        et = kmf.event_table
+        at_risk_vals = []
+        censored_vals = []
+        events_vals = []
+
+        first_at_risk = int(et['at_risk'].iloc[0]) if not et.empty else 0
+        min_et_time = float(et.index.min()) if not et.empty else 0.0
+
+        for tick in ticks:
+            sub = et.loc[:tick]
+            if sub.empty:
+                at_risk_vals.append(first_at_risk if tick < min_et_time else 0)
+                censored_vals.append(0)
+                events_vals.append(0)
+            else:
+                if at_risk_count_from_start_of_period:
+                    ar = int(sub['at_risk'].iloc[-1])
+                else:
+                    ar = int(sub['at_risk'].iloc[-1] - sub['removed'].iloc[-1])
+                at_risk_vals.append(ar)
+                censored_vals.append(int(sub['censored'].sum()))
+                events_vals.append(int(sub['observed'].sum()))
+
+        index_tuples.extend([
+            (str(label), 'At risk'),
+            (str(label), 'Censored'),
+            (str(label), 'Events'),
+        ])
+        rows.extend([at_risk_vals, censored_vals, events_vals])
+
+    return pd.DataFrame(
+        rows,
+        index=pd.MultiIndex.from_tuples(index_tuples, names=['Group', 'Metric']),
+        columns=ticks,
+        dtype=int,
+    )
 
 
 def kaplan_meier_curve(
@@ -35,9 +195,13 @@ def kaplan_meier_curve(
     width: int = 700,
     backend: str = "plotly",
     kmf: Optional[KaplanMeierFitter] = None,
+    show_risk_table: bool = True,
+    risk_table_times: Optional[List[float]] = None,
+    at_risk_count_from_start_of_period: bool = False,
 ):
     """
-    Generate a Kaplan-Meier survival curve with 95% confidence interval.
+    Generate a Kaplan-Meier survival curve with step-function 95% confidence
+    interval and optional KMunicate at-risk table.
 
     When kmf is provided (pre-fitted KaplanMeierFitter), it is used
     directly without refitting. When kmf is None, the model is fitted
@@ -51,11 +215,16 @@ def kaplan_meier_curve(
         xaxis_title: X-axis label.
         yaxis_title: Y-axis label.
         color: Line color (hex).
-        height: Figure height in pixels.
+        height: Figure height in pixels (main survival panel).
         width: Figure width in pixels.
         backend: "plotly" or "matplotlib".
         kmf: Optional pre-fitted KaplanMeierFitter. When provided,
             data, duration_var and event_var are not used for fitting.
+        show_risk_table: If True (default), display At risk / Censored / Events
+            table aligned underneath the time axis.
+        risk_table_times: Optional explicit time ticks for the risk table.
+        at_risk_count_from_start_of_period: Counting convention passed to
+            compute_at_risk_table (default False = KMunicate / lifelines end-of-period).
 
     Returns:
         Plotly Figure or Matplotlib Figure.
@@ -73,6 +242,16 @@ def kaplan_meier_curve(
             event_observed=data[event_var]
         )
 
+    risk_table = (
+        compute_at_risk_table(
+            {"Overall": kmf},
+            time_points=risk_table_times,
+            at_risk_count_from_start_of_period=at_risk_count_from_start_of_period,
+        )
+        if show_risk_table
+        else None
+    )
+
     if backend == "plotly":
         return _kaplan_meier_plotly(
             kmf=kmf,
@@ -82,6 +261,7 @@ def kaplan_meier_curve(
             color=color,
             height=height,
             width=width,
+            risk_table=risk_table,
         )
     elif backend == "matplotlib":
         return _kaplan_meier_matplotlib(
@@ -92,6 +272,7 @@ def kaplan_meier_curve(
             color=color,
             height=height,
             width=width,
+            risk_table=risk_table,
         )
     else:
         raise ValueError(
@@ -113,9 +294,15 @@ def compare_survival_curves(
     width: int = 700,
     backend: str = "plotly",
     kmf_dict: Optional[dict] = None,
+    show_ci: bool = True,
+    show_risk_table: bool = True,
+    risk_table_times: Optional[List[float]] = None,
+    at_risk_count_from_start_of_period: bool = False,
+    logrank_p_value: Optional[float] = None,
 ):
     """
-    Compare survival curves between multiple groups.
+    Compare survival curves between multiple groups with step-function 95% CIs,
+    optional KMunicate at-risk table, and optional log-rank p-value annotation.
 
     Plots Kaplan-Meier step curves for each subgroup to compare survival.
     When kmf_dict is provided (mapping group label to pre-fitted
@@ -131,10 +318,18 @@ def compare_survival_curves(
         xaxis_title: X-axis label.
         yaxis_title: Y-axis label.
         colors: List of line colors.
-        height: Figure height in pixels.
+        height: Figure height in pixels (main survival panel).
         width: Figure width in pixels.
         backend: "plotly" or "matplotlib".
         kmf_dict: Optional dict of {label: fitted KaplanMeierFitter}.
+        show_ci: If True (default), render right-continuous step 95% CI bands
+            from each fitted KaplanMeierFitter.confidence_interval_.
+        show_risk_table: If True (default), display per-group At risk / Censored
+            / Events table aligned underneath the time axis.
+        risk_table_times: Optional explicit time ticks for the risk table.
+        at_risk_count_from_start_of_period: Counting convention passed to
+            compute_at_risk_table (default False = KMunicate / lifelines end-of-period).
+        logrank_p_value: Optional pre-computed log-rank p-value to annotate.
 
     Returns:
         Plotly Figure or Matplotlib Figure.
@@ -169,25 +364,44 @@ def compare_survival_curves(
                 )
                 kmf_dict[str(group)] = kmf
 
+    p_str = _format_logrank_p(logrank_p_value)
+    effective_title = (
+        f"{title} (Log-rank p = {p_str})" if p_str is not None else title
+    )
+
+    risk_table = (
+        compute_at_risk_table(
+            kmf_dict,
+            time_points=risk_table_times,
+            at_risk_count_from_start_of_period=at_risk_count_from_start_of_period,
+        )
+        if show_risk_table and kmf_dict
+        else None
+    )
+
     if backend == "plotly":
         return _compare_survival_plotly(
             kmf_dict=kmf_dict,
-            title=title,
+            title=effective_title,
             xaxis_title=xaxis_title,
             yaxis_title=yaxis_title,
             colors=colors,
             height=height,
-            width=width
+            width=width,
+            show_ci=show_ci,
+            risk_table=risk_table,
         )
     elif backend == "matplotlib":
         return _compare_survival_matplotlib(
             kmf_dict=kmf_dict,
-            title=title,
+            title=effective_title,
             xaxis_title=xaxis_title,
             yaxis_title=yaxis_title,
             colors=colors,
             height=height,
-            width=width
+            width=width,
+            show_ci=show_ci,
+            risk_table=risk_table,
         )
     else:
         raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
@@ -257,6 +471,156 @@ def baseline_survival_curve(
 # PLOTLY BACKEND
 # ============================================================================
 
+def _add_plotly_step_ci_trace(
+    fig: go.Figure,
+    kmf: KaplanMeierFitter,
+    color: str,
+    name: str,
+    row: Optional[int] = None,
+    col: Optional[int] = None,
+    showlegend: bool = True,
+) -> None:
+    """Add right-continuous step-function 95% CI band from fitted kmf."""
+    if not (hasattr(kmf, 'confidence_interval_') and kmf.confidence_interval_ is not None):
+        return
+    ci = kmf.confidence_interval_
+    if ci.empty or ci.shape[1] < 2:
+        return
+    ci_t = ci.index.to_numpy(dtype=float)
+    ci_lo = ci.iloc[:, 0].to_numpy(dtype=float)
+    ci_hi = ci.iloc[:, 1].to_numpy(dtype=float)
+
+    sx_hi, sy_hi = _step_post_xy(ci_t, ci_hi)
+    sx_lo, sy_lo = _step_post_xy(ci_t, ci_lo)
+    if len(sx_hi) == 0 or len(sx_lo) == 0:
+        return
+
+    trace = go.Scatter(
+        x=np.concatenate([sx_hi, sx_lo[::-1]]),
+        y=np.concatenate([sy_hi, sy_lo[::-1]]),
+        fill='toself',
+        fillcolor=_hex_to_rgba(color, alpha=0.15),
+        line=dict(color='rgba(255,255,255,0)', width=0),
+        name=name,
+        showlegend=showlegend,
+        hoverinfo='skip',
+    )
+    if row is not None and col is not None:
+        fig.add_trace(trace, row=row, col=col)
+    else:
+        fig.add_trace(trace)
+
+
+def _build_risk_table_layout_rows(
+    risk_table: pd.DataFrame,
+    include_group_headers: bool,
+) -> Tuple[List[str], List[Optional[Tuple[str, str]]]]:
+    """
+    Build ordered display row labels and (group, metric) keys from top to bottom.
+    """
+    groups = list(dict.fromkeys(risk_table.index.get_level_values('Group')))
+    row_labels: List[str] = []
+    row_keys: List[Optional[Tuple[str, str]]] = []
+    for g_idx, grp in enumerate(groups):
+        if include_group_headers:
+            if g_idx > 0:
+                row_labels.append("")
+                row_keys.append(None)
+            row_labels.append(str(grp))
+            row_keys.append(None)
+        for metric in ('At risk', 'Censored', 'Events'):
+            row_labels.append(f"  {metric}" if include_group_headers else metric)
+            row_keys.append((grp, metric))
+    return row_labels, row_keys
+
+
+def _add_plotly_risk_table(
+    fig: go.Figure,
+    risk_table: pd.DataFrame,
+    include_group_headers: bool,
+    xaxis_title: str,
+    max_time: float,
+) -> Tuple[int, int]:
+    """Populate row=2 of a 2-row Plotly figure with aligned at-risk counts."""
+    ticks = [float(t) for t in risk_table.columns]
+    tick_labels = [_format_tick_label(t) for t in ticks]
+    row_labels, row_keys = _build_risk_table_layout_rows(
+        risk_table, include_group_headers=include_group_headers
+    )
+    n_rows = len(row_labels)
+
+    xs: List[float] = []
+    ys: List[int] = []
+    texts: List[str] = []
+    for y_idx, key in enumerate(row_keys):
+        if key is None:
+            continue
+        grp, metric = key
+        for tick in ticks:
+            xs.append(tick)
+            ys.append(y_idx)
+            texts.append(str(int(risk_table.loc[(grp, metric), tick])))
+
+    fig.add_trace(
+        go.Scatter(
+            x=xs,
+            y=ys,
+            text=texts,
+            mode='text',
+            textposition='middle center',
+            textfont=dict(size=11, color='#222222'),
+            name='At-risk table',
+            showlegend=False,
+            hoverinfo='skip',
+        ),
+        row=2,
+        col=1,
+    )
+
+    x_pad = max(max_time * 0.04, 0.5) if max_time > 0 else 0.5
+    x_range = [-x_pad, max_time + x_pad]
+
+    fig.update_xaxes(
+        tickmode='array',
+        tickvals=ticks,
+        ticktext=tick_labels,
+        range=x_range,
+        showticklabels=True,
+        title_text=xaxis_title,
+        row=1,
+        col=1,
+    )
+    fig.update_xaxes(
+        tickmode='array',
+        tickvals=ticks,
+        range=x_range,
+        showgrid=False,
+        zeroline=False,
+        showticklabels=False,
+        row=2,
+        col=1,
+    )
+    display_y_labels = [
+        f"<b>{lbl}</b>" if (lbl and key is None) else lbl
+        for lbl, key in zip(row_labels, row_keys)
+    ]
+    fig.update_yaxes(
+        tickmode='array',
+        tickvals=list(range(n_rows)),
+        ticktext=display_y_labels,
+        range=[n_rows - 0.4, -0.6],
+        showgrid=False,
+        zeroline=False,
+        row=2,
+        col=1,
+    )
+
+    max_lbl_len = max((len(lbl) for lbl in row_labels), default=8)
+    left_margin = max(95, min(220, max_lbl_len * 7 + 25))
+    extra_height = 55 + n_rows * 24
+    return left_margin, extra_height
+
+
 def _kaplan_meier_plotly(
     kmf: KaplanMeierFitter,
     title: str,
@@ -265,32 +629,60 @@ def _kaplan_meier_plotly(
     color: str,
     height: int,
     width: int,
+    risk_table: Optional[pd.DataFrame] = None,
 ) -> go.Figure:
-    """Build Plotly Kaplan-Meier curve with 95% CI band."""
-    sf  = kmf.survival_function_
-    times = sf.index.values
-    surv  = sf.iloc[:, 0].values
+    """Build Plotly Kaplan-Meier curve with step-function 95% CI and optional risk table."""
+    sf = kmf.survival_function_
+    times = sf.index.to_numpy(dtype=float)
+    surv = sf.iloc[:, 0].to_numpy(dtype=float)
+    max_time = float(times.max()) if len(times) > 0 else 0.0
+
+    if risk_table is not None:
+        row_labels, _ = _build_risk_table_layout_rows(risk_table, include_group_headers=False)
+        table_px = 55 + len(row_labels) * 24
+        total_height = height + table_px
+        main_frac = height / total_height
+        fig = make_subplots(
+            rows=2,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.14,
+            row_heights=[main_frac, 1.0 - main_frac],
+        )
+        _add_plotly_step_ci_trace(
+            fig, kmf, color=color, name='95% CI', row=1, col=1, showlegend=True
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=times,
+                y=surv,
+                mode='lines',
+                line=dict(color=color, width=2, shape='hv'),
+                name='Survival',
+                hovertemplate='Time: %{x:.1f}<br>Survival: %{y:.3f}<extra></extra>',
+            ),
+            row=1,
+            col=1,
+        )
+        left_margin, _ = _add_plotly_risk_table(
+            fig,
+            risk_table=risk_table,
+            include_group_headers=False,
+            xaxis_title=xaxis_title,
+            max_time=max_time,
+        )
+        fig.update_yaxes(title_text=yaxis_title, range=[0, 1.02], row=1, col=1)
+        fig.update_layout(
+            title=title,
+            height=total_height,
+            width=width,
+            margin=dict(l=left_margin, r=30, t=60, b=30),
+            template='plotly_white',
+        )
+        return fig
 
     fig = go.Figure()
-
-    # 95% CI band
-    if hasattr(kmf, 'confidence_interval_') and kmf.confidence_interval_ is not None:
-        ci     = kmf.confidence_interval_
-        ci_lo  = ci.iloc[:, 0].values
-        ci_hi  = ci.iloc[:, 1].values
-        ci_t   = ci.index.values
-
-        fig.add_trace(go.Scatter(
-            x=np.concatenate([ci_t, ci_t[::-1]]),
-            y=np.concatenate([ci_hi, ci_lo[::-1]]),
-            fill='toself',
-            fillcolor='rgba(42, 157, 143, 0.15)',
-            line=dict(color='rgba(255,255,255,0)'),
-            name='95% CI',
-            hoverinfo='skip',
-        ))
-
-    # Survival curve (right-continuous Kaplan-Meier step function)
+    _add_plotly_step_ci_trace(fig, kmf, color=color, name='95% CI', showlegend=True)
     fig.add_trace(go.Scatter(
         x=times,
         y=surv,
@@ -299,17 +691,15 @@ def _kaplan_meier_plotly(
         name='Survival',
         hovertemplate='Time: %{x:.1f}<br>Survival: %{y:.3f}<extra></extra>',
     ))
-
     fig.update_layout(
         title=title,
         xaxis_title=xaxis_title,
         yaxis_title=yaxis_title,
-        yaxis=dict(range=[0, 1]),
+        yaxis=dict(range=[0, 1.02]),
         height=height,
         width=width,
         template='plotly_white',
     )
-
     return fig
 
 
@@ -320,31 +710,104 @@ def _compare_survival_plotly(
     yaxis_title: str,
     colors: List[str],
     height: int,
-    width: int
+    width: int,
+    show_ci: bool = True,
+    risk_table: Optional[pd.DataFrame] = None,
 ) -> go.Figure:
-    """Build Plotly comparison survival curves."""
-    fig = go.Figure()
+    """Build Plotly comparison survival curves with step-function CIs and optional risk table."""
+    max_time = max(
+        (float(kmf.survival_function_.index.max()) for kmf in kmf_dict.values()),
+        default=0.0,
+    )
 
+    if risk_table is not None:
+        row_labels, _ = _build_risk_table_layout_rows(risk_table, include_group_headers=True)
+        table_px = 55 + len(row_labels) * 24
+        total_height = height + table_px
+        main_frac = height / total_height
+        fig = make_subplots(
+            rows=2,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.14,
+            row_heights=[main_frac, 1.0 - main_frac],
+        )
+        for i, (label, kmf) in enumerate(kmf_dict.items()):
+            color = colors[i % len(colors)]
+            if show_ci:
+                _add_plotly_step_ci_trace(
+                    fig,
+                    kmf,
+                    color=color,
+                    name=f"{label} (95% CI)",
+                    row=1,
+                    col=1,
+                    showlegend=False,
+                )
+            fig.add_trace(
+                go.Scatter(
+                    x=kmf.survival_function_.index.to_numpy(dtype=float),
+                    y=kmf.survival_function_.iloc[:, 0].to_numpy(dtype=float),
+                    mode='lines',
+                    line=dict(color=color, width=2, shape='hv'),
+                    name=str(label),
+                    hovertemplate=(
+                        f'Group: {label}<br>Time: %{{x:.1f}}'
+                        f'<br>Survival: %{{y:.3f}}<extra></extra>'
+                    ),
+                ),
+                row=1,
+                col=1,
+            )
+        left_margin, _ = _add_plotly_risk_table(
+            fig,
+            risk_table=risk_table,
+            include_group_headers=True,
+            xaxis_title=xaxis_title,
+            max_time=max_time,
+        )
+        fig.update_yaxes(title_text=yaxis_title, range=[0, 1.02], row=1, col=1)
+        fig.update_layout(
+            title=title,
+            height=total_height,
+            width=width,
+            margin=dict(l=left_margin, r=30, t=60, b=30),
+            template='plotly_white',
+        )
+        return fig
+
+    fig = go.Figure()
     for i, (label, kmf) in enumerate(kmf_dict.items()):
+        color = colors[i % len(colors)]
+        if show_ci:
+            _add_plotly_step_ci_trace(
+                fig,
+                kmf,
+                color=color,
+                name=f"{label} (95% CI)",
+                showlegend=False,
+            )
         fig.add_trace(go.Scatter(
-            x=kmf.survival_function_.index,
-            y=kmf.survival_function_.iloc[:, 0].values,
+            x=kmf.survival_function_.index.to_numpy(dtype=float),
+            y=kmf.survival_function_.iloc[:, 0].to_numpy(dtype=float),
             mode='lines',
-            line=dict(color=colors[i % len(colors)], width=2, shape='hv'),
-            name=label,
-            hovertemplate=f'Group: {label}<br>Time: %{{x:.1f}}<br>Survival: %{{y:.3f}}<extra></extra>'
+            line=dict(color=color, width=2, shape='hv'),
+            name=str(label),
+            hovertemplate=(
+                f'Group: {label}<br>Time: %{{x:.1f}}'
+                f'<br>Survival: %{{y:.3f}}<extra></extra>'
+            ),
         ))
 
     fig.update_layout(
         title=title,
         xaxis_title=xaxis_title,
         yaxis_title=yaxis_title,
-        yaxis=dict(range=[0, 1]),
+        yaxis=dict(range=[0, 1.02]),
         height=height,
         width=width,
-        template='plotly_white'
+        template='plotly_white',
     )
-
     return fig
 
 
@@ -384,6 +847,63 @@ def _baseline_survival_plotly(
 # MATPLOTLIB BACKEND
 # ============================================================================
 
+def _draw_matplotlib_risk_table(
+    ax_main: plt.Axes,
+    ax_tbl: plt.Axes,
+    risk_table: pd.DataFrame,
+    include_group_headers: bool,
+    max_time: float,
+) -> float:
+    """Render aligned KMunicate at-risk counts in a dedicated bottom Matplotlib axes."""
+    ticks = [float(t) for t in risk_table.columns]
+    tick_labels = [_format_tick_label(t) for t in ticks]
+    row_labels, row_keys = _build_risk_table_layout_rows(
+        risk_table, include_group_headers=include_group_headers
+    )
+    n_rows = len(row_labels)
+
+    x_pad = max(max_time * 0.04, 0.5) if max_time > 0 else 0.5
+    ax_main.set_xlim(-x_pad, max_time + x_pad)
+    ax_main.set_xticks(ticks)
+    ax_main.set_xticklabels(tick_labels)
+    ax_main.tick_params(axis='x', labelbottom=True)
+
+    ax_tbl.set_xlim(-x_pad, max_time + x_pad)
+    ax_tbl.set_ylim(n_rows - 0.3, -0.7)
+    ax_tbl.axis('off')
+
+    for y_idx, (lbl, key) in enumerate(zip(row_labels, row_keys)):
+        if lbl:
+            is_header = key is None
+            ax_tbl.text(
+                -0.02,
+                y_idx,
+                lbl.strip() if is_header else lbl,
+                transform=ax_tbl.get_yaxis_transform(),
+                ha='right',
+                va='center',
+                fontsize=9,
+                fontweight='bold' if is_header else 'normal',
+                color='#222222',
+            )
+        if key is not None:
+            grp, metric = key
+            for tick in ticks:
+                val = int(risk_table.loc[(grp, metric), tick])
+                ax_tbl.text(
+                    tick,
+                    y_idx,
+                    str(val),
+                    ha='center',
+                    va='center',
+                    fontsize=9,
+                    color='#222222',
+                )
+
+    max_lbl_len = max((len(lbl) for lbl in row_labels), default=8)
+    return min(0.32, max(0.16, 0.08 + max_lbl_len * 0.011))
+
+
 def _kaplan_meier_matplotlib(
     kmf: KaplanMeierFitter,
     title: str,
@@ -392,21 +912,37 @@ def _kaplan_meier_matplotlib(
     color: str,
     height: int,
     width: int,
+    risk_table: Optional[pd.DataFrame] = None,
 ) -> plt.Figure:
-    """Build Matplotlib Kaplan-Meier curve with 95% CI band."""
-    sf    = kmf.survival_function_
-    times = sf.index.values
-    surv  = sf.iloc[:, 0].values
+    """Build Matplotlib Kaplan-Meier curve with step-function 95% CI and optional risk table."""
+    sf = kmf.survival_function_
+    times = sf.index.to_numpy(dtype=float)
+    surv = sf.iloc[:, 0].to_numpy(dtype=float)
+    max_time = float(times.max()) if len(times) > 0 else 0.0
 
-    fig, ax = plt.subplots(figsize=(width / 100, height / 100))
+    if risk_table is not None:
+        row_labels, _ = _build_risk_table_layout_rows(risk_table, include_group_headers=False)
+        main_h_in = max(height / 100.0, 4.0)
+        table_h_in = 0.45 + len(row_labels) * 0.28
+        fig, (ax, ax_tbl) = plt.subplots(
+            2,
+            1,
+            figsize=(width / 100.0, main_h_in + table_h_in),
+            gridspec_kw={'height_ratios': [main_h_in, table_h_in], 'hspace': 0.32},
+            sharex=True,
+        )
+    else:
+        fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+        ax_tbl = None
 
-    # 95% CI band
+    # Right-continuous step-function 95% CI band
     if hasattr(kmf, 'confidence_interval_') and kmf.confidence_interval_ is not None:
-        ci    = kmf.confidence_interval_
+        ci = kmf.confidence_interval_
         ax.fill_between(
-            ci.index.values,
-            ci.iloc[:, 0].values,
-            ci.iloc[:, 1].values,
+            ci.index.to_numpy(dtype=float),
+            ci.iloc[:, 0].to_numpy(dtype=float),
+            ci.iloc[:, 1].to_numpy(dtype=float),
+            step='post',
             alpha=0.15,
             color=color,
             label='95% CI',
@@ -416,13 +952,19 @@ def _kaplan_meier_matplotlib(
     ax.set_xlabel(xaxis_title)
     ax.set_ylabel(yaxis_title)
     ax.set_title(title)
-    ax.set_ylim(0, 1)
+    ax.set_ylim(0, 1.02)
     ax.legend()
     ax.grid(alpha=0.3)
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
 
-    fig.tight_layout()
+    if risk_table is not None and ax_tbl is not None:
+        left_frac = _draw_matplotlib_risk_table(
+            ax, ax_tbl, risk_table, include_group_headers=False, max_time=max_time
+        )
+        fig.subplots_adjust(left=left_frac, right=0.97, top=0.92, bottom=0.04)
+    else:
+        fig.tight_layout()
     return fig
 
 
@@ -433,31 +975,68 @@ def _compare_survival_matplotlib(
     yaxis_title: str,
     colors: List[str],
     height: int,
-    width: int
+    width: int,
+    show_ci: bool = True,
+    risk_table: Optional[pd.DataFrame] = None,
 ) -> plt.Figure:
-    """Build Matplotlib comparison survival curves."""
-    fig, ax = plt.subplots(figsize=(width/100, height/100))
-    
-    for i, (label, kmf) in enumerate(kmf_dict.items()):
-        ax.step(
-            kmf.survival_function_.index,
-            kmf.survival_function_.iloc[:, 0].values,
-            where='post',
-            color=colors[i % len(colors)],
-            linewidth=2,
-            label=label
+    """Build Matplotlib comparison survival curves with step-function CIs and optional risk table."""
+    max_time = max(
+        (float(kmf.survival_function_.index.max()) for kmf in kmf_dict.values()),
+        default=0.0,
+    )
+
+    if risk_table is not None:
+        row_labels, _ = _build_risk_table_layout_rows(risk_table, include_group_headers=True)
+        main_h_in = max(height / 100.0, 4.0)
+        table_h_in = 0.45 + len(row_labels) * 0.27
+        fig, (ax, ax_tbl) = plt.subplots(
+            2,
+            1,
+            figsize=(width / 100.0, main_h_in + table_h_in),
+            gridspec_kw={'height_ratios': [main_h_in, table_h_in], 'hspace': 0.32},
+            sharex=True,
         )
-    
+    else:
+        fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+        ax_tbl = None
+
+    for i, (label, kmf) in enumerate(kmf_dict.items()):
+        color = colors[i % len(colors)]
+        if show_ci and hasattr(kmf, 'confidence_interval_') and kmf.confidence_interval_ is not None:
+            ci = kmf.confidence_interval_
+            ax.fill_between(
+                ci.index.to_numpy(dtype=float),
+                ci.iloc[:, 0].to_numpy(dtype=float),
+                ci.iloc[:, 1].to_numpy(dtype=float),
+                step='post',
+                alpha=0.15,
+                color=color,
+            )
+        ax.step(
+            kmf.survival_function_.index.to_numpy(dtype=float),
+            kmf.survival_function_.iloc[:, 0].to_numpy(dtype=float),
+            where='post',
+            color=color,
+            linewidth=2,
+            label=str(label),
+        )
+
     ax.set_xlabel(xaxis_title)
     ax.set_ylabel(yaxis_title)
     ax.set_title(title)
-    ax.set_ylim(0, 1)
+    ax.set_ylim(0, 1.02)
     ax.legend()
     ax.grid(alpha=0.3)
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    
-    fig.tight_layout()
+
+    if risk_table is not None and ax_tbl is not None:
+        left_frac = _draw_matplotlib_risk_table(
+            ax, ax_tbl, risk_table, include_group_headers=True, max_time=max_time
+        )
+        fig.subplots_adjust(left=left_frac, right=0.97, top=0.92, bottom=0.04)
+    else:
+        fig.tight_layout()
     return fig
 
 
@@ -502,6 +1081,7 @@ def schoenfeld_residuals_plot(
     times: np.ndarray,
     covariate_name: str,
     title: Optional[str] = None,
+    xaxis_title: str = "Time",
     height: int = 500,
     width: int = 700,
     backend: str = "plotly"
@@ -515,9 +1095,10 @@ def schoenfeld_residuals_plot(
 
     Args:
         residuals: Schoenfeld residuals for the covariate.
-        times: Time points corresponding to residuals.
+        times: Event time points corresponding to residuals.
         covariate_name: Name of the covariate being tested.
         title: Plot title (default: auto-generated).
+        xaxis_title: X-axis label (default: "Time").
         height: Figure height in pixels.
         width: Figure width in pixels.
         backend: "plotly" or "matplotlib".
@@ -534,6 +1115,7 @@ def schoenfeld_residuals_plot(
             times=times,
             covariate_name=covariate_name,
             title=title,
+            xaxis_title=xaxis_title,
             height=height,
             width=width
         )
@@ -543,6 +1125,7 @@ def schoenfeld_residuals_plot(
             times=times,
             covariate_name=covariate_name,
             title=title,
+            xaxis_title=xaxis_title,
             height=height,
             width=width
         )
@@ -780,6 +1363,7 @@ def _schoenfeld_residuals_plotly(
     times: np.ndarray,
     covariate_name: str,
     title: str,
+    xaxis_title: str,
     height: int,
     width: int
 ) -> go.Figure:
@@ -793,7 +1377,7 @@ def _schoenfeld_residuals_plotly(
         mode='markers',
         marker=dict(color='#2a9d8f', size=8),
         name='Residuals',
-        hovertemplate='Time: %{x:.2f}<br>Residual: %{y:.3f}<extra></extra>'
+        hovertemplate=f'{xaxis_title}: %{{x:.2f}}<br>Residual: %{{y:.3f}}<extra></extra>'
     ))
 
     # Reference line at 0
@@ -801,7 +1385,7 @@ def _schoenfeld_residuals_plotly(
 
     fig.update_layout(
         title=title,
-        xaxis_title="Time",
+        xaxis_title=xaxis_title,
         yaxis_title=f"Schoenfeld Residual ({covariate_name})",
         height=height,
         width=width,
@@ -1043,6 +1627,7 @@ def _schoenfeld_residuals_matplotlib(
     times: np.ndarray,
     covariate_name: str,
     title: str,
+    xaxis_title: str,
     height: int,
     width: int
 ) -> plt.Figure:
@@ -1052,7 +1637,7 @@ def _schoenfeld_residuals_matplotlib(
     ax.scatter(times, residuals, color='#2a9d8f', s=40, alpha=0.7)
     ax.axhline(y=0, color='red', linestyle='--', linewidth=1.5, alpha=0.7)
 
-    ax.set_xlabel("Time")
+    ax.set_xlabel(xaxis_title)
     ax.set_ylabel(f"Schoenfeld Residual ({covariate_name})")
     ax.set_title(title)
     ax.grid(alpha=0.3)

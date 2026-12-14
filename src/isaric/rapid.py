@@ -104,6 +104,171 @@ def _logistic_result_formatters():
     }
 
 
+def _extract_assumption_sections(assumptions: Any) -> List[Dict[str, Any]]:
+    """
+    Convert a model's self.assumptions dictionary into structured display
+    sections shared by console summary() and PDF report().
+
+    Only includes computed results; skips non-applicable entries and avoids
+    dumping raw arrays.
+    """
+    if not isinstance(assumptions, dict) or not assumptions:
+        return []
+
+    sections: List[Dict[str, Any]] = []
+
+    for name, val in assumptions.items():
+        if val is None:
+            continue
+
+        if name == "proportional_hazards" and isinstance(val, dict):
+            if val.get("applicable") is False:
+                continue
+            if "error" in val:
+                sections.append({
+                    "title": "Proportional Hazards (Schoenfeld Residual Test)",
+                    "columns": None,
+                    "rows": [],
+                    "lines": [
+                        f"Status: {val.get('status', 'Failed')}",
+                        f"Error: {val['error']}",
+                    ],
+                    "note": None,
+                })
+                continue
+
+            per_cov = val.get("per_covariate")
+            rows: List[List[str]] = []
+            if isinstance(per_cov, list) and per_cov:
+                for rec in per_cov:
+                    rows.append([
+                        str(rec.get("variable", "")),
+                        _fmt_param_float(rec.get("test_statistic")),
+                        _fmt_p_value(rec.get("p_value")),
+                        str(rec.get("status", "")),
+                    ])
+            elif "test_statistic" in val and "p_values" in val:
+                vars_list = val.get("variables") or [
+                    f"Covariate_{i + 1}" for i in range(len(val["p_values"]))
+                ]
+                for var, stat, pval in zip(vars_list, val["test_statistic"], val["p_values"]):
+                    rows.append([
+                        str(var),
+                        _fmt_param_float(stat),
+                        _fmt_p_value(pval),
+                        "",
+                    ])
+
+            lines = [
+                f"Time transform : {val.get('time_transform', 'rank')}",
+                f"Min p-value    : {_fmt_p_value(val.get('min_p_value'))}",
+                f"Overall        : {val.get('status', '')}",
+            ]
+            sections.append({
+                "title": "Proportional Hazards (Schoenfeld Residual Test)",
+                "columns": ["Variable", "Test Statistic", "p-value", "Diagnostic Status"]
+                if rows
+                else None,
+                "rows": rows,
+                "lines": lines,
+                "note": val.get("note"),
+            })
+
+        elif name == "vif":
+            records = (
+                val.to_dict(orient="records")
+                if isinstance(val, DataFrame)
+                else (val if isinstance(val, list) else [])
+            )
+            if records and isinstance(records[0], dict):
+                cols = list(records[0].keys())
+                rows = [
+                    [
+                        _fmt_param_float(rec.get(c))
+                        if isinstance(rec.get(c), (int, float)) and not isinstance(rec.get(c), bool)
+                        else str(rec.get(c, ""))
+                        for c in cols
+                    ]
+                    for rec in records
+                ]
+                sections.append({
+                    "title": "Multicollinearity (VIF)",
+                    "columns": cols,
+                    "rows": rows,
+                    "lines": [],
+                    "note": None,
+                })
+
+        elif name == "epv" and isinstance(val, dict):
+            sections.append({
+                "title": "Events Per Variable (EPV)",
+                "columns": None,
+                "rows": [],
+                "lines": [
+                    f"EPV: {_fmt_param_float(val.get('epv'))} "
+                    f"(events={val.get('n_events', 'N/A')}, "
+                    f"predictors={val.get('n_predictors', 'N/A')}) — "
+                    f"{val.get('status', '')}"
+                ],
+                "note": None,
+            })
+
+        elif name == "binned_residuals" and isinstance(val, dict):
+            n_per_bin = val.get("n_per_bin")
+            if n_per_bin is not None:
+                non_empty = sum(1 for c in n_per_bin if c and c > 0)
+                total = len(n_per_bin)
+                sections.append({
+                    "title": "Binned Residuals",
+                    "columns": None,
+                    "rows": [],
+                    "lines": [f"Computed across {non_empty}/{total} non-empty probability bins."],
+                    "note": None,
+                })
+
+        elif isinstance(val, dict):
+            scalar_lines = []
+            for k, v in val.items():
+                if isinstance(v, (str, bool, int, float)) or v is None:
+                    formatted = (
+                        _fmt_p_value(v)
+                        if "p_value" in str(k).lower()
+                        else (
+                            _fmt_param_float(v)
+                            if isinstance(v, float)
+                            else str(v)
+                        )
+                    )
+                    scalar_lines.append(f"{k}: {formatted}")
+            if scalar_lines:
+                sections.append({
+                    "title": str(name).replace("_", " ").title(),
+                    "columns": None,
+                    "rows": [],
+                    "lines": scalar_lines,
+                    "note": None,
+                })
+
+    return sections
+
+
+def _resolve_report_plots(model: "RAPID") -> List[str]:
+    """
+    Resolve which plots report() should export for a model.
+
+    Priority:
+    1. model._displayed_plots when already set by summary() (including []).
+    2. model._report_default_plots when defined (e.g. Survival default KM plot).
+    3. All registered plots_map keys (preserves legacy LCA/generic behavior).
+    """
+    if model._displayed_plots is not None:
+        return list(model._displayed_plots)
+    report_defaults = getattr(model, '_report_default_plots', None)
+    if report_defaults is not None:
+        return [p for p in report_defaults if p in model.plots_map]
+    return list(model.plots_map.keys())
+
+
 class RAPID(ABC):
     """
     Abstract base class for all RAPID analytical pipelines.
@@ -119,6 +284,7 @@ class RAPID(ABC):
 
     _STATE_CREATED = "created"
     _STATE_FITTED  = "fitted"
+    _default_assumptions: bool = False
 
     # Model families — used to validate summary(models=[...]) comparisons
     _FAMILY_MAP = {
@@ -756,9 +922,13 @@ class RAPID(ABC):
                     for k, v in active_metrics.items():
                         if k == 'confusion_matrix':
                             continue
+                        if report_sol is None and model.model_type == "survival":
+                            val_str = _fmt_survival_metric(k, v)
+                        else:
+                            val_str = f"{v:.4f}" if isinstance(v, float) else str(v)
                         met.append([
                             _METRIC_LABELS.get(k, k),
-                            f"{v:.4f}" if isinstance(v, float) else str(v)
+                            val_str,
                         ])
                     t = Table(met, colWidths=[3*inch, 3*inch])
                     t.setStyle(_tbl_style())
@@ -1086,6 +1256,50 @@ class RAPID(ABC):
                                 ))
                     story.append(Spacer(1, 0.1*inch))
 
+                # ── Assumption tests (non-LCA, when computed) ──────────────
+                if report_sol is None and getattr(model, 'assumptions', None):
+                    assumption_sections = _extract_assumption_sections(model.assumptions)
+                    if assumption_sections:
+                        assump_heading_style = ParagraphStyle(
+                            "AssumptionTestsHeading", parent=s_h2, keepWithNext=True,
+                        )
+                        story.append(Paragraph("Assumption Tests", assump_heading_style))
+                        for sec in assumption_sections:
+                            sec_sub_style = ParagraphStyle(
+                                "AssumptionSubHeading", parent=s_body, keepWithNext=True,
+                            )
+                            story.append(Paragraph(
+                                f"<b>{escape(sec['title'])}</b>", sec_sub_style
+                            ))
+                            if sec["columns"] and sec["rows"]:
+                                cols = sec["columns"]
+                                t_rows = [[
+                                    Paragraph(escape(str(c)), parameter_header)
+                                    for c in cols
+                                ]]
+                                for r in sec["rows"]:
+                                    t_rows.append([
+                                        Paragraph(escape(str(cell)), parameter_cell)
+                                        for cell in r
+                                    ])
+                                weights = [
+                                    2 if c in ("Variable", "Diagnostic Status", "Status") else 1
+                                    for c in cols
+                                ]
+                                table_width = PAGE_W - 2 * inch - 12
+                                col_widths = [
+                                    table_width * w / sum(weights) for w in weights
+                                ]
+                                t = Table(t_rows, colWidths=col_widths, repeatRows=1)
+                                t.setStyle(_tbl_style())
+                                story.append(t)
+                                story.append(Spacer(1, 0.06 * inch))
+                            for line in sec["lines"]:
+                                story.append(Paragraph(escape(line), s_body))
+                            if sec.get("note"):
+                                story.append(Paragraph(escape(sec["note"]), s_note))
+                            story.append(Spacer(1, 0.10 * inch))
+
                 # ── Decision ──────────────────────────────────────────────
                 if model._decision or report_sol is not None:
                     story.append(Paragraph("Decision", s_h2))
@@ -1145,11 +1359,7 @@ class RAPID(ABC):
                     story.append(Spacer(1, 0.1*inch))
 
                 # ── Figures ───────────────────────────────────────────────
-                plots_to_use = (
-                    model._displayed_plots
-                    if model._displayed_plots is not None
-                    else list(model.plots_map.keys())
-                )
+                plots_to_use = _resolve_report_plots(model)
                 if plots_to_use:
                     story.append(Paragraph("Figures", s_h2))
                     for plot_name in plots_to_use:
@@ -1185,6 +1395,18 @@ class RAPID(ABC):
                                 if plot_name == "radar_plot" and len(figs) >= 1:
                                     img_w = 4.3 * inch
                                     img_h = 3.5 * inch
+                                elif model.model_type == "survival":
+                                    from PIL import Image as PILImage
+                                    with PILImage.open(png) as pil_img:
+                                        px_w, px_h = pil_img.size
+                                    max_w = PAGE_W - 2 * inch
+                                    max_h = 7.0 * inch
+                                    aspect = (px_h / px_w) if px_w > 0 else 0.6
+                                    img_w = max_w
+                                    img_h = img_w * aspect
+                                    if img_h > max_h:
+                                        img_h = max_h
+                                        img_w = img_h / aspect
                                 else:
                                     img_w = PAGE_W - 2*inch
                                     img_h = img_w * 0.6
@@ -1430,7 +1652,7 @@ class RAPID(ABC):
         k_folds: int = 5,
         repetitions: int = 1,
         calibration: bool = False,
-        assumptions: bool = False,
+        assumptions: Optional[bool] = None,
         train_test: bool = False,
         test_size: Optional[float] = None,
         grid_search: bool = False,
@@ -1654,8 +1876,13 @@ class RAPID(ABC):
             self.calibration = self._calibration_curve()
 
         # ── Assumptions ───────────────────────────────────────────────────
-        if assumptions:
+        run_assumptions = (
+            self._default_assumptions if assumptions is None else bool(assumptions)
+        )
+        if run_assumptions:
             self.assumptions = self._check_assumptions()
+        else:
+            self.assumptions = None
 
         # ── Train/Test (OLD mechanism — backward compat) ──────────────────
         if train_test and not _do_new_split:
@@ -1771,7 +1998,8 @@ class RAPID(ABC):
             self._display_reorder = reorder
 
         # Validate explicit plots if provided and store displayed plots for report()
-        # Priority: explicit plots (including plots=[]) > model _default_plots > all plots_map keys
+        # Priority: explicit plots (including plots=[]) > model _default_plots
+        # > model _summary_default_plots > all plots_map keys.
         if plots is not None:
             for plot in plots:
                 if plot not in self.plots_map:
@@ -1792,6 +2020,11 @@ class RAPID(ABC):
         elif hasattr(self, '_default_plots') and self._default_plots:
             self._displayed_plots = [
                 p for p in self._default_plots
+                if p in self.plots_map
+            ]
+        elif getattr(self, '_summary_default_plots', None):
+            self._displayed_plots = [
+                p for p in self._summary_default_plots
                 if p in self.plots_map
             ]
         else:
@@ -2071,6 +2304,26 @@ class RAPID(ABC):
                     print(f"  Interpretation  : No significant difference in survival"
                           f" between groups (p ≥ 0.05)")
                 print()
+
+            # ======================================================================
+            # 3d. ASSUMPTION TESTS (when computed during fit())
+            # ======================================================================
+            if getattr(self, 'assumptions', None):
+                assumption_sections = _extract_assumption_sections(self.assumptions)
+                if assumption_sections:
+                    print("=" * 80)
+                    print("ASSUMPTION TESTS")
+                    print("=" * 80)
+                    for sec in assumption_sections:
+                        print(f"  {sec['title']}")
+                        if sec["columns"] and sec["rows"]:
+                            assump_df = DataFrame(sec["rows"], columns=sec["columns"])
+                            print(assump_df.to_string(index=False))
+                        for line in sec["lines"]:
+                            print(f"  {line}")
+                        if sec.get("note"):
+                            print(f"  Note: {sec['note']}")
+                        print()
 
         # ======================================================================
         # 4. PLOTS
@@ -2462,11 +2715,7 @@ class RAPID(ABC):
             for model in models:
                 prefix = f"{model.model_id}-{timestamp}"
                 report_sol = model._get_report_solution()
-                plots_to_export = (
-                    model._displayed_plots
-                    if model._displayed_plots is not None
-                    else list(model.plots_map.keys())
-                )
+                plots_to_export = _resolve_report_plots(model)
                 for plot_name in plots_to_export:
                     if plot_name not in model.plots_map:
                         continue

@@ -177,40 +177,109 @@ def test_epv(
 
 def test_proportional_hazards(
     fitted_model,
-    model_data: pd.DataFrame
+    model_data: pd.DataFrame,
+    time_transform: str = 'rank',
+    alpha: float = 0.05,
 ) -> Dict[str, Any]:
     """
-    Test Proportional Hazards assumption for Cox models.
+    Test Proportional Hazards (PH) assumption for Cox models using
+    Schoenfeld residuals (lifelines.statistics.proportional_hazard_test).
+
+    A non-significant p-value does not prove that the proportional hazards
+    assumption holds; always inspect Schoenfeld residual plots alongside
+    this test.
 
     Args:
         fitted_model: Fitted lifelines CoxPHFitter.
         model_data: DataFrame used for fitting.
+        time_transform: Time transformation passed to lifelines
+            proportional_hazard_test (default 'rank').
+        alpha: Significance threshold used for diagnostic flags (default 0.05).
 
     Returns:
-        Dictionary with test results.
+        Dictionary with structured per-covariate and overall PH test results.
     """
-    try:
-        from lifelines.statistics import proportional_hazards_test
+    params = getattr(fitted_model, 'params_', None)
+    if (
+        fitted_model is None
+        or model_data is None
+        or params is None
+        or len(params) == 0
+    ):
+        return {
+            'applicable': False,
+            'time_transform': time_transform,
+            'alpha': float(alpha),
+            'status': 'Not applicable (no fitted Cox covariates)',
+        }
 
-        results = proportional_hazards_test(
+    try:
+        from lifelines.statistics import proportional_hazard_test
+
+        results = proportional_hazard_test(
             fitted_model,
             model_data,
-            time_transform='rank'
+            time_transform=time_transform,
         )
 
-        min_p = results.p_value.min()
+        summary_df = results.summary
+        variables = [str(v) for v in summary_df.index.tolist()]
+        test_statistics = [float(x) for x in summary_df['test_statistic'].values]
+        p_values = [float(x) for x in summary_df['p'].values]
+
+        per_covariate = []
+        for var, stat, pval in zip(variables, test_statistics, p_values):
+            if np.isnan(pval):
+                cov_status = 'Indeterminate (NaN)'
+            elif pval < alpha:
+                cov_status = f'Potential violation (p < {alpha:g})'
+            else:
+                cov_status = f'No evidence of violation (p >= {alpha:g})'
+            per_covariate.append({
+                'variable': var,
+                'test_statistic': stat,
+                'p_value': pval,
+                'status': cov_status,
+            })
+
+        finite_p = [p for p in p_values if np.isfinite(p)]
+        if not finite_p:
+            min_p = float('nan')
+            overall_status = 'Indeterminate (no finite p-values)'
+        else:
+            min_p = float(min(finite_p))
+            if min_p < alpha:
+                overall_status = f'Potential PH violation detected (min p < {alpha:g})'
+            else:
+                overall_status = (
+                    f'No statistically significant evidence of PH violation '
+                    f'(min p >= {alpha:g})'
+                )
 
         return {
-            'test_statistic': results.test_statistic.tolist(),
-            'p_values': results.p_value.tolist(),
-            'min_p_value': float(min_p),
-            'status': "Acceptable" if min_p > 0.05 else "Warning: Violation"
+            'applicable': True,
+            'time_transform': time_transform,
+            'alpha': float(alpha),
+            'variables': variables,
+            'test_statistic': test_statistics,
+            'p_values': p_values,
+            'min_p_value': min_p,
+            'per_covariate': per_covariate,
+            'status': overall_status,
+            'note': (
+                'Schoenfeld residual test (lifelines proportional_hazard_test). '
+                'A non-significant p-value does not prove the proportional hazards '
+                'assumption holds; inspect Schoenfeld residual plots alongside this test.'
+            ),
         }
 
     except Exception as e:
         return {
+            'applicable': True,
+            'time_transform': time_transform,
+            'alpha': float(alpha),
             'error': str(e),
-            'status': "See log for p-values"
+            'status': f'Failed: {e}',
         }
 
 

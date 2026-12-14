@@ -306,6 +306,76 @@ def _build_result_df(
     return result_df
 
 
+def _compute_cox_martingale_and_deviance(
+    fitted_model: CoxPHFitter,
+    model_data: pd.DataFrame,
+    duration_var: str,
+    event_var: str,
+) -> pd.DataFrame:
+    """
+    Compute Martingale and Deviance residuals aligned to model_data.index.
+
+    Uses lifelines' exact mathematical definitions:
+        cox_snell_i  = H_0(T_i) * exp(X_i beta)
+        martingale_i = E_i - cox_snell_i
+        deviance_i   = sign(martingale_i) * sqrt(-2 * (martingale_i + E_i * log(cox_snell_i)))
+
+    Computed via fitted_model.predict_partial_hazard(model_data) and
+    baseline_cumulative_hazard_ so it works identically for both numerical and
+    formula/categorical Cox models (avoiding lifelines 0.30.3's double
+    formula-transform bug in compute_residuals(..., 'martingale'/'deviance'))
+    while preserving exact observation-to-residual row alignment.
+    """
+    T = model_data[duration_var].to_numpy(dtype=float)
+    E = model_data[event_var].to_numpy(dtype=float)
+    partial_hazard = np.asarray(
+        fitted_model.predict_partial_hazard(model_data), dtype=float
+    ).ravel()
+
+    base_cumhaz = fitted_model.baseline_cumulative_hazard_
+    strata = getattr(fitted_model, 'strata', None)
+    if not strata:
+        h0_times = base_cumhaz.index.to_numpy(dtype=float)
+        h0_vals = base_cumhaz.iloc[:, 0].to_numpy(dtype=float)
+        idx = np.searchsorted(h0_times, T, side='right') - 1
+        baseline_at_t = np.where(
+            idx >= 0,
+            h0_vals[np.clip(idx, 0, max(len(h0_vals) - 1, 0))],
+            0.0,
+        )
+    else:
+        baseline_at_t = np.zeros(len(model_data), dtype=float)
+        strata_cols = list(strata) if isinstance(strata, (list, tuple)) else [strata]
+        h0_times = base_cumhaz.index.to_numpy(dtype=float)
+        for key, grp_idx in model_data.groupby(strata_cols).groups.items():
+            pos = model_data.index.get_indexer(grp_idx)
+            h0_vals = base_cumhaz[key].to_numpy(dtype=float)
+            idx = np.searchsorted(h0_times, T[pos], side='right') - 1
+            baseline_at_t[pos] = np.where(
+                idx >= 0,
+                h0_vals[np.clip(idx, 0, max(len(h0_vals) - 1, 0))],
+                0.0,
+            )
+
+    cox_snell = partial_hazard * baseline_at_t
+    martingale = E - cox_snell
+
+    safe_cs = np.where(cox_snell > 0.0, cox_snell, 1.0)
+    log_term = np.where(cox_snell <= 0.0, 0.0, E * np.log(safe_cs))
+    deviance_arg = np.maximum(-2.0 * (martingale + log_term), 0.0)
+    deviance = np.sign(martingale) * np.sqrt(deviance_arg)
+
+    return pd.DataFrame(
+        {
+            duration_var: T,
+            event_var: E,
+            'martingale': martingale,
+            'deviance': deviance,
+        },
+        index=model_data.index,
+    )
+
+
 # ============================================================================
 # UNIFIED SURVIVAL PIPELINE
 # ============================================================================
@@ -329,6 +399,8 @@ class Survival(RAPID):
         model.fit(cross_validation=True, assumptions=True)
         model.summary(plots=['forest_plot', 'survival_curve'])
     """
+
+    _default_assumptions: bool = True
 
     def __init__(
         self,
@@ -401,6 +473,11 @@ class Survival(RAPID):
         ):
             return ("compare_survival_curves",)
         return ("survival_curve",)
+
+    @property
+    def _report_default_plots(self) -> Tuple[str, ...]:
+        """Default Kaplan-Meier plot exported by report() when summary() was not called."""
+        return self._summary_default_plots
 
     # ======================================================================
     # PLOTS MAP
@@ -846,6 +923,15 @@ class Survival(RAPID):
 
     def _check_assumptions(self):
         """Check Proportional Hazards assumption (Schoenfeld residuals)."""
+        params = getattr(self.fitted_model, 'params_', None)
+        if (
+            self.fitted_model is None
+            or not isinstance(self.fitted_model, CoxPHFitter)
+            or params is None
+            or len(params) == 0
+        ):
+            return None
+
         from isaric.modelevaluation.assumptions import test_proportional_hazards
         return {
             'proportional_hazards': test_proportional_hazards(
@@ -985,8 +1071,18 @@ class Survival(RAPID):
             kmf=self.km_model,   # use pre-fitted model — avoids refitting
         )
     def _compare_survival_curves(self, backend="plotly"):
-        """KM survival curves by group with log-rank p-value annotation."""
+        """KM survival curves by group with 95% CIs, risk table, and log-rank p-value."""
         from isaric.visualization.survivalcurves import compare_survival_curves
+
+        logrank_p = None
+        if (
+            self.logrank_results
+            and isinstance(self.logrank_results, dict)
+            and 'error' not in self.logrank_results
+            and 'p_value' in self.logrank_results
+        ):
+            logrank_p = self.logrank_results['p_value']
+
         return compare_survival_curves(
             data=self.model_data,
             duration_var=self.duration_var,
@@ -996,49 +1092,117 @@ class Survival(RAPID):
             xaxis_title=f"Time ({self.time_unit})",
             backend=backend,
             kmf_dict=getattr(self, "km_by_group", None),
+            logrank_p_value=logrank_p,
         )
 
+    def _resolve_raw_covariates(self) -> List[str]:
+        """Resolve raw predictor column names from independent_vars or formula."""
+        cols = [
+            c for c in (self.independent_vars or [])
+            if c in self.model_data.columns
+        ]
+        if not cols and self.formula:
+            from formulaic import Formula
+            cols = [
+                c for c in sorted(Formula(self.formula).required_variables)
+                if c in self.model_data.columns
+            ]
+        return cols
+
     def _schoenfeld_residuals(self, backend="plotly"):
-        """Schoenfeld residuals for PH assumption check."""
+        """Schoenfeld residuals vs actual event time for PH assumption check."""
         from isaric.visualization.survivalcurves import schoenfeld_residuals_plot
 
         residuals = self.fitted_model.compute_residuals(
             self.model_data, 'schoenfeld'
         )
+        # lifelines indexes schoenfeld residuals by original observation row IDs;
+        # map them back to actual event durations while preserving alignment.
+        event_times = self.model_data.loc[
+            residuals.index, self.duration_var
+        ].to_numpy(dtype=float)
+        order = np.argsort(event_times, kind='mergesort')
+        sorted_times = event_times[order]
+
+        # Lookup per-covariate PH test p-values if already computed
+        p_by_var = {}
+        ph_res = (
+            self.assumptions.get('proportional_hazards')
+            if isinstance(getattr(self, 'assumptions', None), dict)
+            else None
+        )
+        if isinstance(ph_res, dict) and ph_res.get('per_covariate'):
+            for rec in ph_res['per_covariate']:
+                p_by_var[str(rec['variable'])] = rec.get('p_value')
+
         figs = []
         for col in residuals.columns:
+            res_vals = residuals[col].to_numpy(dtype=float)[order]
+            pval = p_by_var.get(str(col))
+            if pval is not None and np.isfinite(pval):
+                p_str = f"{pval:.2e}" if pval < 0.001 else f"{pval:.4f}"
+                plot_title = f"Schoenfeld Residuals — {col} (PH test p = {p_str})"
+            else:
+                plot_title = f"Schoenfeld Residuals — {col}"
+
             fig = schoenfeld_residuals_plot(
-                residuals=residuals[col].values,
-                times=residuals.index.values,
-                covariate_name=col,
+                residuals=res_vals,
+                times=sorted_times,
+                covariate_name=str(col),
+                title=plot_title,
+                xaxis_title=f"Time ({self.time_unit})",
                 backend=backend,
             )
             figs.append(fig)
         return figs
 
     def _martingale_residuals(self, backend="plotly"):
-        """Martingale residuals for model covariates."""
+        """
+        Martingale residuals vs continuous covariates (with LOWESS smoother)
+        to assess functional form / linearity in Cox PH models.
+        """
         from isaric.visualization.survivalcurves import martingale_residuals_plot
 
-        residuals = self.fitted_model.compute_residuals(
-            self.model_data, 'martingale'
+        residuals = _compute_cox_martingale_and_deviance(
+            self.fitted_model,
+            self.model_data,
+            duration_var=self.duration_var,
+            event_var=self.event_var,
         )
-        cols_to_plot = [
-            c for c in self.independent_vars
-            if c in self.model_data.columns
+        raw_cols = self._resolve_raw_covariates()
+        continuous_cols = [
+            c for c in raw_cols
+            if pd.api.types.is_numeric_dtype(self.model_data[c])
+            and not pd.api.types.is_bool_dtype(self.model_data[c])
+            and self.model_data[c].dropna().nunique() > 2
         ]
-        if not cols_to_plot and self.formula:
-            cols_to_plot = [
-                c.strip() for c in self.formula.split('+')
-                if c.strip() in self.model_data.columns
-            ]
 
         figs = []
-        for col in cols_to_plot:
+        if continuous_cols:
+            for col in continuous_cols:
+                pair = pd.DataFrame({
+                    'x': self.model_data.loc[residuals.index, col],
+                    'r': residuals['martingale'],
+                }).dropna()
+                fig = martingale_residuals_plot(
+                    residuals=pair['r'].to_numpy(dtype=float),
+                    covariate=pair['x'].to_numpy(dtype=float),
+                    covariate_name=col,
+                    add_smoother=True,
+                    backend=backend,
+                )
+                figs.append(fig)
+        else:
+            # No continuous predictors (e.g., categorical/binary-only model):
+            # plot against log partial hazard (linear predictor) with exact alignment.
+            lp = np.asarray(
+                self.fitted_model.predict_log_partial_hazard(self.model_data),
+                dtype=float,
+            ).ravel()
             fig = martingale_residuals_plot(
-                residuals=residuals['martingale'].values,
-                covariate=self.model_data[col].values,
-                covariate_name=col,
+                residuals=residuals['martingale'].to_numpy(dtype=float),
+                covariate=lp,
+                covariate_name="Linear Predictor (log partial hazard)",
                 add_smoother=True,
                 backend=backend,
             )
@@ -1046,28 +1210,40 @@ class Survival(RAPID):
         return figs
 
     def _deviance_residuals(self, backend="plotly"):
-        """Deviance residuals for model covariates."""
+        """Deviance residuals aligned to observations for outlier detection."""
         from isaric.visualization.survivalcurves import deviance_residuals_plot
 
-        residuals = self.fitted_model.compute_residuals(
-            self.model_data, 'deviance'
+        residuals = _compute_cox_martingale_and_deviance(
+            self.fitted_model,
+            self.model_data,
+            duration_var=self.duration_var,
+            event_var=self.event_var,
         )
-        cols_to_plot = [
-            c for c in self.independent_vars
-            if c in self.model_data.columns
-        ]
-        if not cols_to_plot and self.formula:
-            cols_to_plot = [
-                c.strip() for c in self.formula.split('+')
-                if c.strip() in self.model_data.columns
-            ]
+        cols_to_plot = self._resolve_raw_covariates()
 
         figs = []
-        for col in cols_to_plot:
+        if cols_to_plot:
+            for col in cols_to_plot:
+                pair = pd.DataFrame({
+                    'x': self.model_data.loc[residuals.index, col],
+                    'r': residuals['deviance'],
+                }).dropna()
+                fig = deviance_residuals_plot(
+                    residuals=pair['r'].to_numpy(dtype=float),
+                    covariate=pair['x'].to_numpy(),
+                    covariate_name=col,
+                    backend=backend,
+                )
+                figs.append(fig)
+        else:
+            lp = np.asarray(
+                self.fitted_model.predict_log_partial_hazard(self.model_data),
+                dtype=float,
+            ).ravel()
             fig = deviance_residuals_plot(
-                residuals=residuals['deviance'].values,
-                covariate=self.model_data[col].values,
-                covariate_name=col,
+                residuals=residuals['deviance'].to_numpy(dtype=float),
+                covariate=lp,
+                covariate_name="Linear Predictor (log partial hazard)",
                 backend=backend,
             )
             figs.append(fig)
