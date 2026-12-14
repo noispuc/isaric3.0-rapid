@@ -13,16 +13,19 @@ Techniques:
 - kaplan_meier_curve: Plot survival curve from lifelines KMF.
 - compare_survival_curves: Compare survival between groups.
 - baseline_survival_curve: Plot baseline survival from Cox model.
+- log_minus_log_plot: Visual PH diagnostic plotting -ln(-ln(S(t))) vs time.
+- cox_snell_residuals_plot: Goodness-of-fit diagnostic via Nelson-Aalen on Cox-Snell residuals.
+- dfbeta_plot: Per-covariate observation influence diagnostic (delta_beta).
 """
 
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 import plotly.graph_objs as go
 from plotly.subplots import make_subplots
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
-from lifelines import KaplanMeierFitter
+from lifelines import KaplanMeierFitter, NelsonAalenFitter
 
 
 def _hex_to_rgba(color: str, alpha: float = 0.15) -> str:
@@ -1709,4 +1712,1029 @@ def _deviance_residuals_matplotlib(
     ax.spines['right'].set_visible(False)
 
     fig.tight_layout()
+    return fig
+
+
+# ============================================================================
+# ADDITIONAL SURVIVAL DIAGNOSTICS (LOG-MINUS-LOG, COX-SNELL, DFBETA)
+# ============================================================================
+
+_DIAGNOSTIC_COLORS = ['#2a9d8f', '#e76f51', '#264653', '#e9c46a', '#f4a261']
+
+_LOG_MINUS_LOG_NOTE = (
+    "Visual PH diagnostic only (parallel curves are consistent with proportional "
+    "hazards); does not replace the formal Schoenfeld residual test."
+)
+
+_DFBETA_NOTE = (
+    "Exploratory influence diagnostic (approximate change in log-hazard "
+    "coefficient per observation); heuristic screening only, not a formal "
+    "test of statistical significance."
+)
+
+_DFBETA_YAXIS_LABEL = "delta_beta (unstandardized Δβ)"
+
+_COX_SNELL_ZERO_EVENTS_NOTE = (
+    "No observed events; Cox-Snell cumulative hazard diagnostic is uninformative."
+)
+
+_COX_SNELL_SINGLE_POINT_NOTE = (
+    "Degenerate Cox-Snell curve (single residual point); diagnostic is uninformative."
+)
+
+
+def compute_log_minus_log_survival(
+    kmf_dict: Dict[str, KaplanMeierFitter],
+) -> Dict[str, pd.DataFrame]:
+    """
+    Compute the log-minus-log survival transformation ``-ln(-ln(S(t)))`` over
+    raw survival time from existing fitted Kaplan-Meier models without refitting.
+
+    Points where ``S(t) <= 0``, ``S(t) >= 1``, or where time or survival values
+    are nonfinite are safely excluded without emitting numerical warnings.
+    Zero durations ``t = 0`` are retained whenever ``0 < S(0) < 1`` because raw
+    survival time is used on the horizontal axis.
+
+    Note:
+        This transformation supports a visual proportional hazards (PH)
+        diagnostic only and does not replace the formal Schoenfeld residual test.
+
+    Args:
+        kmf_dict: Mapping of group label -> fitted KaplanMeierFitter.
+
+    Returns:
+        Dictionary mapping each label to a DataFrame with columns
+        ``['time', 'survival', 'log_minus_log']`` containing strictly finite rows.
+    """
+    transformed: Dict[str, pd.DataFrame] = {}
+    for label, kmf in kmf_dict.items():
+        sf = getattr(kmf, 'survival_function_', None)
+        if sf is None or sf.empty:
+            transformed[str(label)] = pd.DataFrame(
+                columns=['time', 'survival', 'log_minus_log'], dtype=float
+            )
+            continue
+
+        times = sf.index.to_numpy(dtype=float)
+        surv = sf.iloc[:, 0].to_numpy(dtype=float)
+        valid = (
+            np.isfinite(times)
+            & np.isfinite(surv)
+            & (surv > 0.0)
+            & (surv < 1.0)
+        )
+        t_valid = times[valid]
+        s_valid = surv[valid]
+        if len(s_valid) == 0:
+            transformed[str(label)] = pd.DataFrame(
+                columns=['time', 'survival', 'log_minus_log'], dtype=float
+            )
+            continue
+
+        neg_log_s = -np.log(s_valid)
+        pos_mask = np.isfinite(neg_log_s) & (neg_log_s > 0.0)
+        t_valid = t_valid[pos_mask]
+        s_valid = s_valid[pos_mask]
+        neg_log_s = neg_log_s[pos_mask]
+
+        lml = -np.log(neg_log_s)
+        fin_mask = np.isfinite(lml)
+        transformed[str(label)] = pd.DataFrame({
+            'time': t_valid[fin_mask],
+            'survival': s_valid[fin_mask],
+            'log_minus_log': lml[fin_mask],
+        })
+    return transformed
+
+
+def log_minus_log_plot(
+    kmf_dict: Optional[Dict[str, KaplanMeierFitter]] = None,
+    kmf: Optional[KaplanMeierFitter] = None,
+    title: str = "Log-Minus-Log Survival Plot",
+    xaxis_title: str = "Time",
+    yaxis_title: str = "-ln(-ln(S(t)))",
+    colors: Optional[List[str]] = None,
+    height: int = 500,
+    width: int = 700,
+    backend: str = "plotly",
+):
+    """
+    Plot ``-ln(-ln(S(t)))`` against raw survival time using pre-fitted
+    Kaplan-Meier models without refitting.
+
+    Under proportional hazards, transformed survival curves across groups are
+    approximately vertically parallel. This plot is a visual PH diagnostic and
+    does not replace the formal Schoenfeld residual test.
+
+    Args:
+        kmf_dict: Mapping of group label -> pre-fitted KaplanMeierFitter.
+        kmf: Single pre-fitted KaplanMeierFitter (used when kmf_dict is None).
+        title: Plot title.
+        xaxis_title: X-axis label (raw survival time with unit).
+        yaxis_title: Y-axis label (default ``"-ln(-ln(S(t)))"``).
+        colors: Optional list of hex line colors.
+        height: Figure height in pixels.
+        width: Figure width in pixels.
+        backend: ``"plotly"`` or ``"matplotlib"``.
+
+    Returns:
+        Plotly Figure or Matplotlib Figure.
+
+    Raises:
+        ValueError: If neither kmf_dict nor kmf is provided, or backend invalid.
+    """
+    if kmf_dict is None:
+        if kmf is None:
+            raise ValueError(
+                "Either kmf_dict or kmf (pre-fitted KaplanMeierFitter) must be provided."
+            )
+        kmf_dict = {"Overall": kmf}
+
+    if colors is None:
+        colors = list(_DIAGNOSTIC_COLORS)
+
+    curves = compute_log_minus_log_survival(kmf_dict)
+
+    if backend == "plotly":
+        return _log_minus_log_plotly(
+            curves=curves,
+            title=title,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+            colors=colors,
+            height=height,
+            width=width,
+        )
+    elif backend == "matplotlib":
+        return _log_minus_log_matplotlib(
+            curves=curves,
+            title=title,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+            colors=colors,
+            height=height,
+            width=width,
+        )
+    else:
+        raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
+
+
+def _log_minus_log_plotly(
+    curves: Dict[str, pd.DataFrame],
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    colors: List[str],
+    height: int,
+    width: int,
+) -> go.Figure:
+    """Build Plotly log-minus-log survival plot."""
+    fig = go.Figure()
+    has_points = False
+
+    for i, (label, df_c) in enumerate(curves.items()):
+        if df_c.empty:
+            continue
+        has_points = True
+        color = colors[i % len(colors)]
+        times = df_c['time'].to_numpy(dtype=float)
+        vals = df_c['log_minus_log'].to_numpy(dtype=float)
+        if len(times) == 1:
+            fig.add_trace(go.Scatter(
+                x=times,
+                y=vals,
+                mode='markers',
+                marker=dict(color=color, size=8),
+                name=str(label),
+                hovertemplate=(
+                    f'Group: {label}<br>{xaxis_title}: %{{x:.2f}}'
+                    f'<br>-ln(-ln(S(t))): %{{y:.3f}}<extra></extra>'
+                ),
+            ))
+        else:
+            fig.add_trace(go.Scatter(
+                x=times,
+                y=vals,
+                mode='lines',
+                line=dict(color=color, width=2, shape='hv'),
+                name=str(label),
+                hovertemplate=(
+                    f'Group: {label}<br>{xaxis_title}: %{{x:.2f}}'
+                    f'<br>-ln(-ln(S(t))): %{{y:.3f}}<extra></extra>'
+                ),
+            ))
+
+    annotations = [dict(
+        text=_LOG_MINUS_LOG_NOTE,
+        xref='paper',
+        yref='paper',
+        x=0.5,
+        y=-0.18,
+        showarrow=False,
+        font=dict(size=10, color='#555555'),
+        xanchor='center',
+    )]
+    if not has_points:
+        annotations.append(dict(
+            text="No finite -ln(-ln(S(t))) values available (requires 0 < S(t) < 1).",
+            xref='paper',
+            yref='paper',
+            x=0.5,
+            y=0.5,
+            showarrow=False,
+            font=dict(size=12, color='#555555'),
+            xanchor='center',
+        ))
+
+    fig.update_layout(
+        title=title,
+        xaxis_title=xaxis_title,
+        yaxis_title=yaxis_title,
+        height=height,
+        width=width,
+        margin=dict(b=85),
+        annotations=annotations,
+        template='plotly_white',
+    )
+    return fig
+
+
+def _log_minus_log_matplotlib(
+    curves: Dict[str, pd.DataFrame],
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    colors: List[str],
+    height: int,
+    width: int,
+) -> plt.Figure:
+    """Build Matplotlib log-minus-log survival plot."""
+    fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+    has_points = False
+
+    for i, (label, df_c) in enumerate(curves.items()):
+        if df_c.empty:
+            continue
+        has_points = True
+        color = colors[i % len(colors)]
+        times = df_c['time'].to_numpy(dtype=float)
+        vals = df_c['log_minus_log'].to_numpy(dtype=float)
+        if len(times) == 1:
+            ax.scatter(times, vals, color=color, s=45, label=str(label))
+        else:
+            ax.step(times, vals, where='post', color=color, linewidth=2, label=str(label))
+
+    ax.set_xlabel(xaxis_title)
+    ax.set_ylabel(yaxis_title)
+    ax.set_title(title)
+    if has_points:
+        ax.legend()
+    else:
+        ax.text(
+            0.5,
+            0.5,
+            "No finite -ln(-ln(S(t))) values available (requires 0 < S(t) < 1).",
+            transform=ax.transAxes,
+            ha='center',
+            va='center',
+            fontsize=10,
+            color='#555555',
+        )
+    ax.grid(alpha=0.3)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    fig.text(
+        0.5,
+        0.01,
+        _LOG_MINUS_LOG_NOTE,
+        ha='center',
+        va='bottom',
+        fontsize=8,
+        color='#555555',
+    )
+    fig.tight_layout(rect=[0.0, 0.05, 1.0, 1.0])
+    return fig
+
+
+def compute_cox_snell_nelson_aalen(
+    residuals: np.ndarray,
+    events: np.ndarray,
+) -> Tuple[Optional[NelsonAalenFitter], pd.DataFrame]:
+    """
+    Fit a Nelson-Aalen cumulative hazard estimator to Cox-Snell residuals using
+    the original event indicators.
+
+    Under a well-fitting Cox proportional hazards model, Cox-Snell residuals
+    behave approximately as a censored sample from an Exponential(1)
+    distribution, so the Nelson-Aalen cumulative hazard curve should track the
+    45-degree reference line ``H(r) = r``.
+
+    Args:
+        residuals: 1D array of Cox-Snell residuals.
+        events: 1D array of binary event indicators (1=event, 0=censored).
+
+    Returns:
+        Tuple of ``(fitted_naf_or_None, curve_df)`` where ``curve_df`` has
+        columns ``['cox_snell', 'cumulative_hazard']``.
+    """
+    r_arr = np.asarray(residuals, dtype=float).ravel()
+    e_arr = np.asarray(events, dtype=float).ravel()
+    if len(r_arr) != len(e_arr):
+        raise ValueError(
+            f"residuals and events must have equal length. "
+            f"Received {len(r_arr)} and {len(e_arr)}."
+        )
+
+    valid = np.isfinite(r_arr) & np.isfinite(e_arr) & (r_arr >= 0.0)
+    r_valid = r_arr[valid]
+    e_valid = e_arr[valid]
+    if len(r_valid) == 0:
+        return None, pd.DataFrame(columns=['cox_snell', 'cumulative_hazard'], dtype=float)
+
+    naf = NelsonAalenFitter()
+    naf.fit(
+        durations=r_valid,
+        event_observed=e_valid,
+        label="Nelson-Aalen Cumulative Hazard",
+    )
+    ch = naf.cumulative_hazard_
+    x_vals = ch.index.to_numpy(dtype=float)
+    y_vals = ch.iloc[:, 0].to_numpy(dtype=float)
+    fin = np.isfinite(x_vals) & np.isfinite(y_vals)
+    curve_df = pd.DataFrame({
+        'cox_snell': x_vals[fin],
+        'cumulative_hazard': y_vals[fin],
+    })
+    return naf, curve_df
+
+
+def cox_snell_residuals_plot(
+    residuals: np.ndarray,
+    events: np.ndarray,
+    title: str = "Cox-Snell Residual Diagnostic (Overall Model Fit)",
+    xaxis_title: str = "Cox-Snell Residuals",
+    yaxis_title: str = "Estimated Cumulative Hazard H(r)",
+    color: str = '#2a9d8f',
+    height: int = 500,
+    width: int = 700,
+    backend: str = "plotly",
+    naf: Optional[NelsonAalenFitter] = None,
+):
+    """
+    Plot Nelson-Aalen cumulative hazard of Cox-Snell residuals against the
+    45-degree Exponential(1) reference line.
+
+    Args:
+        residuals: Subject-level Cox-Snell residuals ``H_0(T_i) * exp(X_i beta)``.
+        events: Original binary event indicators (1=event, 0=censored).
+        title: Plot title.
+        xaxis_title: X-axis label.
+        yaxis_title: Y-axis label.
+        color: Line color for the Nelson-Aalen curve.
+        height: Figure height in pixels.
+        width: Figure width in pixels.
+        backend: ``"plotly"`` or ``"matplotlib"``.
+        naf: Optional pre-fitted NelsonAalenFitter.
+
+    Returns:
+        Plotly Figure or Matplotlib Figure.
+    """
+    if naf is not None:
+        ch = naf.cumulative_hazard_
+        x_vals = ch.index.to_numpy(dtype=float)
+        y_vals = ch.iloc[:, 0].to_numpy(dtype=float)
+        fin = np.isfinite(x_vals) & np.isfinite(y_vals)
+        curve_df = pd.DataFrame({
+            'cox_snell': x_vals[fin],
+            'cumulative_hazard': y_vals[fin],
+        })
+        if hasattr(naf, 'event_table') and 'observed' in naf.event_table.columns:
+            n_events: Optional[int] = int(naf.event_table['observed'].sum())
+        elif events is not None:
+            e_arr = np.asarray(events, dtype=float).ravel()
+            n_events = int(np.sum(np.isfinite(e_arr) & (e_arr > 0.0)))
+        else:
+            n_events = None
+    else:
+        naf_fitted, curve_df = compute_cox_snell_nelson_aalen(residuals, events)
+        if (
+            naf_fitted is not None
+            and hasattr(naf_fitted, 'event_table')
+            and 'observed' in naf_fitted.event_table.columns
+        ):
+            n_events = int(naf_fitted.event_table['observed'].sum())
+        else:
+            n_events = 0
+
+    if backend == "plotly":
+        return _cox_snell_plotly(
+            curve_df=curve_df,
+            title=title,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+            color=color,
+            height=height,
+            width=width,
+            n_events=n_events,
+        )
+    elif backend == "matplotlib":
+        return _cox_snell_matplotlib(
+            curve_df=curve_df,
+            title=title,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+            color=color,
+            height=height,
+            width=width,
+            n_events=n_events,
+        )
+    else:
+        raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
+
+
+def _cox_snell_axis_bounds(curve_df: pd.DataFrame) -> Tuple[float, float]:
+    """Compute reference-line upper endpoint and axis upper limit for Cox-Snell plots."""
+    if curve_df.empty:
+        return 1.0, 1.05
+    max_x = float(np.nanmax(curve_df['cox_snell'].to_numpy(dtype=float)))
+    max_y = float(np.nanmax(curve_df['cumulative_hazard'].to_numpy(dtype=float)))
+    ref_max = max(max_x, max_y)
+    if not np.isfinite(ref_max) or ref_max <= 0.0:
+        ref_max = 1.0
+    return ref_max, ref_max * 1.05
+
+
+def _cox_snell_plotly(
+    curve_df: pd.DataFrame,
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    color: str,
+    height: int,
+    width: int,
+    n_events: Optional[int] = None,
+) -> go.Figure:
+    """Build Plotly Cox-Snell residual diagnostic plot."""
+    ref_max, axis_max = _cox_snell_axis_bounds(curve_df)
+    fig = go.Figure()
+
+    if len(curve_df) == 1:
+        fig.add_trace(go.Scatter(
+            x=curve_df['cox_snell'].to_numpy(dtype=float),
+            y=curve_df['cumulative_hazard'].to_numpy(dtype=float),
+            mode='markers',
+            marker=dict(color=color, size=9),
+            name='Nelson-Aalen Cumulative Hazard',
+            hovertemplate='Cox-Snell r: %{x:.3f}<br>H(r): %{y:.3f}<extra></extra>',
+        ))
+    elif len(curve_df) >= 2:
+        fig.add_trace(go.Scatter(
+            x=curve_df['cox_snell'].to_numpy(dtype=float),
+            y=curve_df['cumulative_hazard'].to_numpy(dtype=float),
+            mode='lines',
+            line=dict(color=color, width=2, shape='hv'),
+            name='Nelson-Aalen Cumulative Hazard',
+            hovertemplate='Cox-Snell r: %{x:.3f}<br>H(r): %{y:.3f}<extra></extra>',
+        ))
+
+    fig.add_trace(go.Scatter(
+        x=[0.0, ref_max],
+        y=[0.0, ref_max],
+        mode='lines',
+        line=dict(color='#555555', width=1.5, dash='dash'),
+        name='45° Reference (y = x)',
+        hoverinfo='skip',
+    ))
+
+    annotations = []
+    if curve_df.empty:
+        annotations.append(dict(
+            text="No valid finite Cox-Snell residuals available.",
+            xref='paper',
+            yref='paper',
+            x=0.5,
+            y=0.5,
+            showarrow=False,
+            font=dict(size=12, color='#555555'),
+            xanchor='center',
+        ))
+    elif n_events == 0:
+        annotations.append(dict(
+            text=_COX_SNELL_ZERO_EVENTS_NOTE,
+            xref='paper',
+            yref='paper',
+            x=0.5,
+            y=0.88,
+            showarrow=False,
+            font=dict(size=11, color='#555555'),
+            xanchor='center',
+        ))
+    elif len(curve_df) == 1:
+        annotations.append(dict(
+            text=_COX_SNELL_SINGLE_POINT_NOTE,
+            xref='paper',
+            yref='paper',
+            x=0.5,
+            y=0.88,
+            showarrow=False,
+            font=dict(size=11, color='#555555'),
+            xanchor='center',
+        ))
+
+    fig.update_layout(
+        title=title,
+        xaxis_title=xaxis_title,
+        yaxis_title=yaxis_title,
+        xaxis=dict(range=[0.0, axis_max]),
+        yaxis=dict(range=[0.0, axis_max]),
+        height=height,
+        width=width,
+        annotations=annotations,
+        template='plotly_white',
+    )
+    return fig
+
+
+def _cox_snell_matplotlib(
+    curve_df: pd.DataFrame,
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    color: str,
+    height: int,
+    width: int,
+    n_events: Optional[int] = None,
+) -> plt.Figure:
+    """Build Matplotlib Cox-Snell residual diagnostic plot."""
+    ref_max, axis_max = _cox_snell_axis_bounds(curve_df)
+    fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+
+    if len(curve_df) == 1:
+        ax.scatter(
+            curve_df['cox_snell'].to_numpy(dtype=float),
+            curve_df['cumulative_hazard'].to_numpy(dtype=float),
+            color=color,
+            s=45,
+            zorder=4,
+            label='Nelson-Aalen Cumulative Hazard',
+        )
+    elif len(curve_df) >= 2:
+        ax.step(
+            curve_df['cox_snell'].to_numpy(dtype=float),
+            curve_df['cumulative_hazard'].to_numpy(dtype=float),
+            where='post',
+            color=color,
+            linewidth=2,
+            label='Nelson-Aalen Cumulative Hazard',
+        )
+
+    if curve_df.empty:
+        ax.text(
+            0.5,
+            0.5,
+            "No valid finite Cox-Snell residuals available.",
+            transform=ax.transAxes,
+            ha='center',
+            va='center',
+            fontsize=10,
+            color='#555555',
+        )
+    elif n_events == 0:
+        ax.text(
+            0.5,
+            0.88,
+            _COX_SNELL_ZERO_EVENTS_NOTE,
+            transform=ax.transAxes,
+            ha='center',
+            va='center',
+            fontsize=9,
+            color='#555555',
+        )
+    elif len(curve_df) == 1:
+        ax.text(
+            0.5,
+            0.88,
+            _COX_SNELL_SINGLE_POINT_NOTE,
+            transform=ax.transAxes,
+            ha='center',
+            va='center',
+            fontsize=9,
+            color='#555555',
+        )
+
+    ax.plot(
+        [0.0, ref_max],
+        [0.0, ref_max],
+        color='#555555',
+        linestyle='--',
+        linewidth=1.5,
+        label='45° Reference (y = x)',
+    )
+    ax.set_xlim(0.0, axis_max)
+    ax.set_ylim(0.0, axis_max)
+    ax.set_xlabel(xaxis_title)
+    ax.set_ylabel(yaxis_title)
+    ax.set_title(title)
+    ax.legend()
+    ax.grid(alpha=0.3)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+
+    fig.tight_layout()
+    return fig
+
+
+def _resolve_dfbeta_x_axis(index: pd.Index) -> Tuple[np.ndarray, List[str], str]:
+    """
+    Resolve plotting x-coordinates, display observation labels, and x-axis title
+    while preserving observation index identity for numeric and non-numeric indices.
+    """
+    labels = [str(idx) for idx in index]
+    if (
+        len(index) > 0
+        and pd.api.types.is_numeric_dtype(index)
+        and not pd.api.types.is_bool_dtype(index)
+    ):
+        x_num = np.asarray(index, dtype=float)
+        if np.all(np.isfinite(x_num)):
+            return x_num, labels, "Observation Index"
+    return np.arange(len(index), dtype=float), labels, "Observation Order"
+
+
+def _top_influence_positions(values: np.ndarray, top_n: int) -> np.ndarray:
+    """Return indices of up to top_n largest non-zero |dfbeta| observations."""
+    if top_n <= 0 or len(values) == 0:
+        return np.array([], dtype=int)
+    abs_vals = np.abs(values)
+    nonzero = np.where(abs_vals > 0.0)[0]
+    if len(nonzero) == 0:
+        return np.array([], dtype=int)
+    order = nonzero[np.argsort(-abs_vals[nonzero], kind='mergesort')]
+    return order[:min(top_n, len(order))]
+
+
+def dfbeta_plot(
+    dfbeta_df: pd.DataFrame,
+    title: str = "dfbeta Influence Diagnostic (Cox PH)",
+    color: str = '#2a9d8f',
+    highlight_color: str = '#e76f51',
+    height: Optional[int] = None,
+    width: Optional[int] = None,
+    backend: str = "plotly",
+    max_panels_per_fig: int = 6,
+    annotate_top_n: int = 3,
+) -> Union[go.Figure, plt.Figure, List[go.Figure], List[plt.Figure]]:
+    """
+    Plot per-covariate ``dfbeta`` (``delta_beta``) influence diagnostics for a
+    fitted Cox PH model.
+
+    Displays one panel per covariate in a clean faceted layout (paginating into
+    multiple figures when the number of covariates exceeds ``max_panels_per_fig``)
+    to avoid plot clutter. Highlighting of the largest ``|dfbeta|`` observations
+    is strictly an exploratory visual aid and must not be interpreted as a formal
+    test of statistical significance.
+
+    Args:
+        dfbeta_df: DataFrame of ``delta_beta`` residuals indexed by observation
+            index with columns corresponding to fitted model covariates.
+        title: Overall figure title.
+        color: Marker color for observations.
+        highlight_color: Marker color for top absolute influence annotations.
+        height: Optional figure height in pixels (auto-sized by panel grid if None).
+        width: Optional figure width in pixels (auto-sized by panel grid if None).
+        backend: ``"plotly"`` or ``"matplotlib"``.
+        max_panels_per_fig: Maximum covariate panels per figure before pagination
+            (default 6).
+        annotate_top_n: Number of largest ``|dfbeta|`` observations to label per
+            covariate panel as an exploratory visual aid (default 3).
+
+    Returns:
+        Single Plotly/Matplotlib Figure when ``n_covariates <= max_panels_per_fig``,
+        or a list of Figures when paginated across multiple figures.
+    """
+    if not isinstance(dfbeta_df, pd.DataFrame):
+        raise ValueError("dfbeta_df must be a pandas DataFrame.")
+    if backend not in ("plotly", "matplotlib"):
+        raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
+    if max_panels_per_fig < 1:
+        raise ValueError("max_panels_per_fig must be >= 1.")
+
+    raw_cols = list(dfbeta_df.columns)
+    if len(raw_cols) == 0:
+        pages: List[List] = [[]]
+    else:
+        pages = [
+            raw_cols[i:i + max_panels_per_fig]
+            for i in range(0, len(raw_cols), max_panels_per_fig)
+        ]
+
+    figs = []
+    n_pages = len(pages)
+    for page_idx, page_cols in enumerate(pages):
+        page_title = (
+            f"{title} ({page_idx + 1}/{n_pages})" if n_pages > 1 else title
+        )
+        page_df = dfbeta_df[page_cols] if page_cols else dfbeta_df
+        if backend == "plotly":
+            figs.append(_dfbeta_page_plotly(
+                page_df=page_df,
+                covariates=page_cols,
+                title=page_title,
+                color=color,
+                highlight_color=highlight_color,
+                height=height,
+                width=width,
+                annotate_top_n=annotate_top_n,
+            ))
+        else:
+            figs.append(_dfbeta_page_matplotlib(
+                page_df=page_df,
+                covariates=page_cols,
+                title=page_title,
+                color=color,
+                highlight_color=highlight_color,
+                height=height,
+                width=width,
+                annotate_top_n=annotate_top_n,
+            ))
+
+    return figs[0] if len(figs) == 1 else figs
+
+
+def _dfbeta_grid_shape(
+    n_panels: int,
+    height: Optional[int],
+    width: Optional[int],
+) -> Tuple[int, int, int, int]:
+    """Compute (n_rows, n_cols, width_px, height_px) for a dfbeta figure page."""
+    if n_panels <= 0:
+        return 1, 1, width or 700, height or 420
+    n_cols = 1 if n_panels <= 3 else 2
+    n_rows = int(np.ceil(n_panels / n_cols))
+    eff_width = width if width is not None else (750 if n_cols == 1 else 980)
+    eff_height = height if height is not None else max(420, n_rows * 250 + 130)
+    return n_rows, n_cols, eff_width, eff_height
+
+
+def _dfbeta_page_plotly(
+    page_df: pd.DataFrame,
+    covariates: List[str],
+    title: str,
+    color: str,
+    highlight_color: str,
+    height: Optional[int],
+    width: Optional[int],
+    annotate_top_n: int,
+) -> go.Figure:
+    """Build one Plotly page of faceted dfbeta influence panels."""
+    n_panels = len(covariates)
+    n_rows, n_cols, eff_width, eff_height = _dfbeta_grid_shape(n_panels, height, width)
+
+    if n_panels == 0:
+        fig = go.Figure()
+        fig.update_layout(
+            title=title,
+            height=eff_height,
+            width=eff_width,
+            annotations=[dict(
+                text="No covariates available for dfbeta diagnostic.",
+                xref='paper',
+                yref='paper',
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font=dict(size=12, color='#555555'),
+            )],
+            template='plotly_white',
+        )
+        return fig
+
+    x_all, obs_labels_all, xaxis_title = _resolve_dfbeta_x_axis(page_df.index)
+    cov_titles = [str(col) for col in covariates]
+    v_spacing = min(0.16, 0.45 / max(n_rows, 1)) if n_rows > 1 else 0.1
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=cov_titles,
+        vertical_spacing=v_spacing,
+        horizontal_spacing=0.10,
+    )
+
+    for idx, col in enumerate(covariates):
+        col_label = str(col)
+        r = idx // n_cols + 1
+        c = idx % n_cols + 1
+        y_raw = page_df[col].to_numpy(dtype=float)
+        valid = np.isfinite(x_all) & np.isfinite(y_raw)
+        x_v = x_all[valid]
+        y_v = y_raw[valid]
+        lbl_v = [obs_labels_all[i] for i in np.where(valid)[0]]
+
+        fig.add_hline(
+            y=0.0,
+            line_dash="dash",
+            line_color="#555555",
+            opacity=0.7,
+            row=r,
+            col=c,
+        )
+
+        if len(y_v) == 0:
+            fig.add_trace(
+                go.Scatter(
+                    x=[],
+                    y=[],
+                    mode='markers',
+                    name=col_label,
+                    showlegend=False,
+                ),
+                row=r,
+                col=c,
+            )
+            axis_suffix = "" if idx == 0 else str(idx + 1)
+            fig.add_annotation(
+                text="No finite dfbeta values.",
+                xref=f"x{axis_suffix} domain",
+                yref=f"y{axis_suffix} domain",
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font=dict(size=10, color='#555555'),
+                xanchor='center',
+                yanchor='middle',
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=x_v,
+                    y=y_v,
+                    mode='markers',
+                    marker=dict(color=color, size=7, opacity=0.72),
+                    customdata=lbl_v,
+                    name=col_label,
+                    showlegend=False,
+                    hovertemplate=(
+                        f'Covariate: {col_label}<br>Obs: %{{customdata}}'
+                        f'<br>delta_beta (Δβ): %{{y:.5f}}<extra></extra>'
+                    ),
+                ),
+                row=r,
+                col=c,
+            )
+            top_pos = _top_influence_positions(y_v, annotate_top_n)
+            if len(top_pos) > 0:
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_v[top_pos],
+                        y=y_v[top_pos],
+                        mode='markers+text',
+                        marker=dict(color=highlight_color, size=8, opacity=0.95),
+                        text=[lbl_v[p] for p in top_pos],
+                        textposition='top center',
+                        textfont=dict(size=9, color='#333333'),
+                        customdata=[lbl_v[p] for p in top_pos],
+                        name=f"{col_label} (largest |delta_beta|)",
+                        showlegend=False,
+                        hovertemplate=(
+                            f'Covariate: {col_label}<br>Obs: %{{customdata}}'
+                            f'<br>delta_beta (Δβ): %{{y:.5f}}<extra></extra>'
+                        ),
+                    ),
+                    row=r,
+                    col=c,
+                )
+
+        if r == n_rows or idx + n_cols >= n_panels:
+            fig.update_xaxes(title_text=xaxis_title, row=r, col=c)
+        fig.update_yaxes(title_text=_DFBETA_YAXIS_LABEL, row=r, col=c)
+
+    fig.add_annotation(
+        text=_DFBETA_NOTE,
+        xref='paper',
+        yref='paper',
+        x=0.5,
+        y=-0.12 if n_rows > 1 else -0.18,
+        showarrow=False,
+        font=dict(size=10, color='#555555'),
+        xanchor='center',
+    )
+    fig.update_layout(
+        title=title,
+        height=eff_height,
+        width=eff_width,
+        margin=dict(t=70, b=85),
+        template='plotly_white',
+    )
+    return fig
+
+
+def _dfbeta_page_matplotlib(
+    page_df: pd.DataFrame,
+    covariates: List[str],
+    title: str,
+    color: str,
+    highlight_color: str,
+    height: Optional[int],
+    width: Optional[int],
+    annotate_top_n: int,
+) -> plt.Figure:
+    """Build one Matplotlib page of faceted dfbeta influence panels."""
+    n_panels = len(covariates)
+    n_rows, n_cols, eff_width, eff_height = _dfbeta_grid_shape(n_panels, height, width)
+
+    fig, axes = plt.subplots(
+        n_rows,
+        n_cols,
+        figsize=(eff_width / 100.0, eff_height / 100.0),
+        squeeze=False,
+    )
+    flat_axes = axes.ravel()
+
+    if n_panels == 0:
+        ax = flat_axes[0]
+        ax.text(
+            0.5,
+            0.5,
+            "No covariates available for dfbeta diagnostic.",
+            transform=ax.transAxes,
+            ha='center',
+            va='center',
+            fontsize=10,
+            color='#555555',
+        )
+        ax.set_title(title)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        fig.tight_layout()
+        return fig
+
+    x_all, obs_labels_all, xaxis_title = _resolve_dfbeta_x_axis(page_df.index)
+
+    for idx, col in enumerate(covariates):
+        ax = flat_axes[idx]
+        y_raw = page_df[col].to_numpy(dtype=float)
+        valid = np.isfinite(x_all) & np.isfinite(y_raw)
+        x_v = x_all[valid]
+        y_v = y_raw[valid]
+        lbl_v = [obs_labels_all[i] for i in np.where(valid)[0]]
+
+        ax.axhline(y=0.0, color='#555555', linestyle='--', linewidth=1.2, alpha=0.7)
+
+        if len(y_v) == 0:
+            ax.text(
+                0.5,
+                0.5,
+                "No finite dfbeta values.",
+                transform=ax.transAxes,
+                ha='center',
+                va='center',
+                fontsize=9,
+                color='#555555',
+            )
+        else:
+            ax.scatter(x_v, y_v, color=color, s=28, alpha=0.72)
+            top_pos = _top_influence_positions(y_v, annotate_top_n)
+            if len(top_pos) > 0:
+                ax.scatter(
+                    x_v[top_pos],
+                    y_v[top_pos],
+                    color=highlight_color,
+                    s=36,
+                    alpha=0.95,
+                    zorder=4,
+                )
+                for p in top_pos:
+                    ax.annotate(
+                        lbl_v[p],
+                        (x_v[p], y_v[p]),
+                        textcoords='offset points',
+                        xytext=(0, 5),
+                        ha='center',
+                        fontsize=8,
+                        color='#333333',
+                    )
+
+        ax.set_title(str(col), fontsize=10)
+        ax.set_ylabel(_DFBETA_YAXIS_LABEL)
+        if (idx // n_cols) == (n_rows - 1) or idx + n_cols >= n_panels:
+            ax.set_xlabel(xaxis_title)
+        ax.grid(alpha=0.3)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+
+    # Hide unused grid axes when n_panels < n_rows * n_cols
+    for extra_ax in flat_axes[n_panels:]:
+        extra_ax.set_visible(False)
+
+    fig.suptitle(title, fontsize=12, y=0.98)
+    fig.text(
+        0.5,
+        0.01,
+        _DFBETA_NOTE,
+        ha='center',
+        va='bottom',
+        fontsize=8,
+        color='#555555',
+    )
+    fig.tight_layout(rect=[0.0, 0.04, 1.0, 0.94])
     return fig

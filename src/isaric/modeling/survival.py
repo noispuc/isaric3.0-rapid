@@ -376,6 +376,124 @@ def _compute_cox_martingale_and_deviance(
     )
 
 
+def _compute_cox_snell_residuals(
+    fitted_model: CoxPHFitter,
+    model_data: pd.DataFrame,
+    duration_var: str,
+    event_var: str,
+) -> pd.DataFrame:
+    """
+    Compute Cox-Snell residuals aligned to ``model_data.index``:
+
+        cox_snell_i = H_0(T_i) * exp(X_i beta)
+
+    Uses ``fitted_model.predict_partial_hazard(model_data)`` and
+    ``fitted_model.baseline_cumulative_hazard_`` so numerical, formula-based,
+    categorical, and stratified Cox models preserve exact observation alignment
+    without mutating the fitted model.
+
+    Raises:
+        ValueError: If ``model_data.index`` contains duplicate observation labels.
+    """
+    if not model_data.index.is_unique:
+        raise ValueError(
+            "Cox-Snell residual calculation requires unique observation indices "
+            "or subject identifiers to preserve exact observation-level residual "
+            "attribution. Prepare the input DataFrame with unique row indices "
+            "before fitting the model (for example, via data.reset_index(drop=True) "
+            "when appropriate)."
+        )
+
+    T = model_data[duration_var].to_numpy(dtype=float)
+    E = model_data[event_var].to_numpy(dtype=float)
+
+    ph_raw = fitted_model.predict_partial_hazard(model_data)
+    if isinstance(ph_raw, (pd.Series, pd.DataFrame)):
+        if not ph_raw.index.is_unique:
+            raise ValueError(
+                "Partial hazard predictions returned duplicate observation indices; "
+                "unique row indices are required for Cox-Snell residual alignment."
+            )
+        ph_raw = ph_raw.reindex(model_data.index)
+    partial_hazard = np.asarray(ph_raw, dtype=float).ravel()
+
+    base_cumhaz = fitted_model.baseline_cumulative_hazard_
+    strata = getattr(fitted_model, 'strata', None)
+    if not strata:
+        h0_times = base_cumhaz.index.to_numpy(dtype=float)
+        h0_vals = base_cumhaz.iloc[:, 0].to_numpy(dtype=float)
+        valid_t = np.isfinite(T)
+        if len(h0_vals) == 0:
+            baseline_at_t = np.where(valid_t, 0.0, np.nan)
+        else:
+            idx = np.searchsorted(h0_times, np.where(valid_t, T, 0.0), side='right') - 1
+            baseline_at_t = np.where(
+                valid_t,
+                np.where(idx >= 0, h0_vals[np.clip(idx, 0, len(h0_vals) - 1)], 0.0),
+                np.nan,
+            )
+    else:
+        baseline_at_t = np.full(len(model_data), np.nan, dtype=float)
+        strata_cols = list(strata) if isinstance(strata, (list, tuple)) else [strata]
+        h0_times = base_cumhaz.index.to_numpy(dtype=float)
+        for key, grp_idx in model_data.groupby(strata_cols).groups.items():
+            pos = model_data.index.get_indexer(grp_idx)
+            h0_vals = base_cumhaz[key].to_numpy(dtype=float)
+            t_grp = T[pos]
+            valid_t = np.isfinite(t_grp)
+            if len(h0_vals) == 0:
+                baseline_at_t[pos] = np.where(valid_t, 0.0, np.nan)
+            else:
+                idx = np.searchsorted(h0_times, np.where(valid_t, t_grp, 0.0), side='right') - 1
+                baseline_at_t[pos] = np.where(
+                    valid_t,
+                    np.where(idx >= 0, h0_vals[np.clip(idx, 0, len(h0_vals) - 1)], 0.0),
+                    np.nan,
+                )
+
+    cox_snell = partial_hazard * baseline_at_t
+
+    return pd.DataFrame(
+        {
+            duration_var: T,
+            event_var: E,
+            'cox_snell': cox_snell,
+        },
+        index=model_data.index,
+    )
+
+
+def _compute_dfbeta_residuals(
+    fitted_model: CoxPHFitter,
+    model_data: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Compute per-covariate ``delta_beta`` (dfbeta) influence residuals via
+    ``CoxPHFitter.compute_residuals(..., kind="delta_beta")``, preserving
+    observation indices and fitted covariate names without mutating the model.
+
+    Raises:
+        ValueError: If ``model_data.index`` contains duplicate observation labels.
+    """
+    if not model_data.index.is_unique:
+        raise ValueError(
+            "dfbeta residual calculation requires unique observation indices "
+            "or subject identifiers to preserve exact observation-level residual "
+            "attribution. Prepare the input DataFrame with unique row indices "
+            "before fitting the model (for example, via data.reset_index(drop=True) "
+            "when appropriate)."
+        )
+
+    raw = fitted_model.compute_residuals(model_data, kind="delta_beta")
+    if not raw.index.is_unique:
+        raise ValueError(
+            "dfbeta residuals returned duplicate observation indices; unique row "
+            "indices are required to preserve observation-level residual attribution."
+        )
+    aligned_idx = model_data.index[model_data.index.isin(raw.index)]
+    return raw.loc[aligned_idx].copy()
+
+
 # ============================================================================
 # UNIFIED SURVIVAL PIPELINE
 # ============================================================================
@@ -491,6 +609,9 @@ class Survival(RAPID):
             "schoenfeld_residuals": self._schoenfeld_residuals,
             "martingale_residuals": self._martingale_residuals,
             "deviance_residuals":   self._deviance_residuals,
+            "log_minus_log":        self._log_minus_log,
+            "cox_snell_residuals":  self._cox_snell_residuals,
+            "dfbeta":               self._dfbeta,
             "brier_score":          self._brier_score,
             "roc_time_dependent":   self._roc_time_dependent,
             "calibration_plot":     self._calibration_plot,
@@ -1248,6 +1369,69 @@ class Survival(RAPID):
             )
             figs.append(fig)
         return figs
+
+    def _log_minus_log(self, backend="plotly"):
+        """
+        Log-minus-log survival plot (-ln(-ln(S(t))) vs raw time) using
+        already-fitted Kaplan-Meier models (visual PH diagnostic only;
+        does not replace the formal Schoenfeld residual test).
+        """
+        from isaric.visualization.survivalcurves import log_minus_log_plot
+
+        if self.group_var and getattr(self, "km_by_group", None):
+            kmf_dict = self.km_by_group
+            title = f"Log-Minus-Log Survival by {self.group_var}"
+        elif self.km_model is not None:
+            kmf_dict = {"Overall": self.km_model}
+            title = "Log-Minus-Log Survival Plot"
+        else:
+            raise ValueError(
+                "Kaplan-Meier model must be fitted before plotting log_minus_log."
+            )
+
+        return log_minus_log_plot(
+            kmf_dict=kmf_dict,
+            title=title,
+            xaxis_title=f"Time ({self.time_unit})",
+            backend=backend,
+        )
+
+    def _cox_snell_residuals(self, backend="plotly"):
+        """
+        Cox-Snell residual diagnostic: Nelson-Aalen cumulative hazard of
+        Cox-Snell residuals plotted against the 45-degree Exp(1) reference line.
+        """
+        from isaric.visualization.survivalcurves import cox_snell_residuals_plot
+
+        cs_df = _compute_cox_snell_residuals(
+            self.fitted_model,
+            self.model_data,
+            duration_var=self.duration_var,
+            event_var=self.event_var,
+        )
+        return cox_snell_residuals_plot(
+            residuals=cs_df['cox_snell'].to_numpy(dtype=float),
+            events=cs_df[self.event_var].to_numpy(dtype=float),
+            backend=backend,
+        )
+
+    def _dfbeta(self, backend="plotly"):
+        """
+        dfbeta (delta_beta) influence diagnostic per fitted Cox covariate.
+
+        Uses CoxPHFitter.compute_residuals(..., kind='delta_beta') without
+        mutating the fitted model. Exploratory influence diagnostic only.
+        """
+        from isaric.visualization.survivalcurves import dfbeta_plot
+
+        dfbeta_df = _compute_dfbeta_residuals(
+            self.fitted_model,
+            self.model_data,
+        )
+        return dfbeta_plot(
+            dfbeta_df=dfbeta_df,
+            backend=backend,
+        )
 
     def _brier_score(self, backend="plotly"):
         """Time-dependent Brier score plot."""
