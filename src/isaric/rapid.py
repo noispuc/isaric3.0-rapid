@@ -45,14 +45,62 @@ _METRIC_LABELS = {
 }
 
 
+def _fmt_param_float(value):
+    import math
+    if value is None:
+        return "N/A"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if math.isnan(num):
+        return "N/A"
+    return f"{num:.4f}"
+
+
+def _fmt_p_value(value):
+    import math
+    if value is None:
+        return "N/A"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if math.isnan(num):
+        return "N/A"
+    return f"{num:.2e}" if num < 0.001 else f"{num:.4f}"
+
+
+def _fmt_survival_metric(key, value):
+    import math
+    if value is None:
+        return "N/A"
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if math.isnan(num):
+        return "N/A"
+    if math.isinf(num):
+        if key == "median_survival":
+            return "Not reached (inf)"
+        return str(num)
+    if key in ("lrt_p_value", "logrank_p_value"):
+        return f"{num:.2e}" if num < 0.001 else f"{num:.4f}"
+    return f"{num:.4f}"
+
+
 def _logistic_result_formatters():
     """Format parameter estimates for display while retaining numeric results."""
     return {
         **dict.fromkeys(
-            ("Coefficient", "OddsRatio", "std_error", "z_value", "LowerCI", "UpperCI"),
-            lambda value: f"{value:.4f}",
+            (
+                "Coefficient", "OddsRatio", "HazardRatio",
+                "std_error", "z_value", "LowerCI", "UpperCI",
+            ),
+            _fmt_param_float,
         ),
-        "p-value": lambda value: f"{value:.2e}" if value < 0.001 else f"{value:.4f}",
+        "p-value": _fmt_p_value,
     }
 
 
@@ -752,7 +800,9 @@ class RAPID(ABC):
                         # Non-LCA models: formatter-aware, wrapped parameter table.
                         df = active_result_df.reset_index(drop=True)
                         formatters = (
-                            _logistic_result_formatters() if model.model_type == "logistic" else {}
+                            _logistic_result_formatters()
+                            if model.model_type in ("logistic", "survival")
+                            else {}
                         )
                         rows = [[
                             Paragraph(escape(str(column)), parameter_header)
@@ -1783,7 +1833,7 @@ class RAPID(ABC):
                 print()
 
             # ======================================================================
-            # 1b. FIT METRICS (logistic classification & goodness-of-fit metrics)
+            # 1b. FIT METRICS (logistic / survival goodness-of-fit metrics)
             # ======================================================================
             if self.model_type == "logistic" and self.metrics:
                 display_keys = (
@@ -1804,6 +1854,28 @@ class RAPID(ABC):
                 print("=" * 80)
                 print(metrics_df.to_string(index=False))
                 print()
+            elif self.model_type == "survival" and self.metrics:
+                display_keys = (
+                    "c_index", "aic", "bic", "log_likelihood",
+                    "median_survival",
+                    "lrt_statistic", "lrt_p_value",
+                    "logrank_statistic", "logrank_p_value",
+                )
+                metrics_rows = [
+                    (
+                        _METRIC_LABELS.get(key, key),
+                        _fmt_survival_metric(key, self.metrics[key]),
+                    )
+                    for key in display_keys
+                    if key in self.metrics
+                ]
+                if metrics_rows:
+                    metrics_df = DataFrame(metrics_rows, columns=["Metric", "Value"])
+                    print("=" * 80)
+                    print("FIT METRICS")
+                    print("=" * 80)
+                    print(metrics_df.to_string(index=False))
+                    print()
 
             # Validation results saved by validation() (external, sensitivity, etc.).
             # Keep each call separate; do not merge results from different datasets.
@@ -1842,7 +1914,9 @@ class RAPID(ABC):
             print("=" * 80)
 
             formatters = (
-                _logistic_result_formatters() if self.model_type == "logistic" else None
+                _logistic_result_formatters()
+                if self.model_type in ("logistic", "survival")
+                else None
             )
             if table_format == "full":
                 print(self.result_df.to_string(index=False, formatters=formatters))

@@ -68,24 +68,13 @@ def create_survival_model(
             f"penalizer must be non-negative. Received: {penalizer}"
         )
 
-    # Compute event_var from censoring_var if needed
-    if censoring_var is not None and event_var is None:
-        if censoring_var not in data.columns:
-            raise ValueError(
-                f"Censoring column '{censoring_var}' (censoring_var) not found. "
-                "Provide a binary censoring_var (1=censored) or pass "
-                "event_var (1=event). RAPID converts censoring_var with 1 - value."
-            )
-        event_var = "_event_computed"
-        data = data.copy()
-        data[event_var] = 1 - data[censoring_var]
+    # Resolve event_var / censoring_var (supports CDISC CNSR default & binary validation)
+    data, event_var, _ = _resolve_event_or_censoring_var(
+        data, event_var=event_var, censoring_var=censoring_var
+    )
 
     if duration_var is None:
         duration_var = "AVAL"
-    if event_var is None:
-        event_var = "event"
-
-    _check_event_column(data, event_var)
 
     # Build formula if not provided
     if formula is None and independent_vars:
@@ -145,18 +134,11 @@ def create_kaplan_meier_model(
     Returns:
         Tuple of (model, model_data, time_unit, event_var).
     """
-    if censoring_var is not None and event_var is None:
-        if censoring_var not in data.columns:
-            raise ValueError(
-                f"Censoring column '{censoring_var}' (censoring_var) not found. "
-                "Provide a binary censoring_var (1=censored) or pass "
-                "event_var (1=event). RAPID converts censoring_var with 1 - value."
-            )
-        event_var = "_event_computed"
-        data = data.copy()
-        data[event_var] = 1 - data[censoring_var]
-
-    _check_event_column(data, event_var)
+    data, event_var, _ = _resolve_event_or_censoring_var(
+        data, event_var=event_var, censoring_var=censoring_var
+    )
+    if duration_var is None:
+        duration_var = "AVAL"
     for col in [duration_var, event_var]:
         if col not in data.columns:
             raise ValueError(f"Column '{col}' not found in DataFrame.")
@@ -182,8 +164,91 @@ def _check_event_column(data: pd.DataFrame, event_var: Optional[str]) -> None:
         raise ValueError(
             f"Event column '{event_var}' (event_var) not found. "
             "Provide event_var (1=event) or omit it and pass a binary "
-            "censoring_var (1=censored). RAPID converts censoring_var with 1 - value."
+            "censoring_var (1=censored, e.g. 'CNSR'). RAPID converts censoring_var with 1 - value."
         )
+
+
+def _validate_binary_censoring(data: pd.DataFrame, censoring_var: str) -> None:
+    """Validate that censoring_var contains only binary 0/1 indicators (ignoring NaN)."""
+    series = data[censoring_var].dropna()
+    if series.empty:
+        return
+    if pd.api.types.is_bool_dtype(series):
+        return
+    if not pd.api.types.is_numeric_dtype(series):
+        bad_vals = sorted(series.unique().tolist(), key=str)
+        raise ValueError(
+            f"Censoring column '{censoring_var}' must contain binary values "
+            f"(0=event, 1=censored). Found non-numeric values: {bad_vals}."
+        )
+    unique_vals = set(series.astype(float).unique().tolist())
+    if not unique_vals.issubset({0.0, 1.0}):
+        bad_vals = sorted(unique_vals - {0.0, 1.0})
+        raise ValueError(
+            f"Censoring column '{censoring_var}' must contain binary values "
+            f"(0=event, 1=censored). Found unexpected values: {bad_vals}."
+        )
+
+
+def _resolve_event_or_censoring_var(
+    data: pd.DataFrame,
+    event_var: Optional[str],
+    censoring_var: Optional[str],
+) -> Tuple[pd.DataFrame, str, Optional[str]]:
+    """
+    Resolve event_var / censoring_var with safe CDISC CNSR defaults.
+
+    - If neither is supplied and only 'CNSR' exists, uses censoring_var='CNSR'.
+    - If neither is supplied and only 'event' exists, uses event_var='event'.
+    - If neither is supplied and both 'CNSR' and 'event' exist, raises ValueError.
+    - If event_var='CNSR' is explicitly supplied, warns about CDISC censoring polarity
+      without overriding the user's explicit argument.
+    - When censoring_var is used (explicitly or via 'CNSR' default), validates binary
+      0/1 values and computes internal '_event_computed = 1 - censoring_var'.
+    """
+    import warnings
+
+    if event_var is None and censoring_var is None:
+        has_cnsr = "CNSR" in data.columns
+        has_event = "event" in data.columns
+        if has_cnsr and has_event:
+            raise ValueError(
+                "Both 'CNSR' and 'event' columns exist in DataFrame and neither "
+                "censoring_var nor event_var was specified. Pass "
+                "censoring_var='CNSR' (1=censored) or event_var='event' (1=event) explicitly."
+            )
+        if has_cnsr:
+            censoring_var = "CNSR"
+        else:
+            event_var = "event"
+
+    if event_var == "CNSR":
+        warnings.warn(
+            "event_var='CNSR' was explicitly provided. In CDISC ADTTE conventions, "
+            "'CNSR' encodes 1=censored and 0=event; pass censoring_var='CNSR' instead "
+            "unless your column has already been inverted to 1=event.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+    if censoring_var is not None and event_var is None:
+        if censoring_var not in data.columns:
+            raise ValueError(
+                f"Censoring column '{censoring_var}' (censoring_var) not found. "
+                "Provide a binary censoring_var (1=censored) or pass "
+                "event_var (1=event). RAPID converts censoring_var with 1 - value."
+            )
+        _validate_binary_censoring(data, censoring_var)
+        event_col = "_event_computed"
+        data = data.copy()
+        if data[censoring_var].isna().any():
+            data[event_col] = 1.0 - data[censoring_var].astype(float)
+        else:
+            data[event_col] = 1 - data[censoring_var].astype(int)
+        return data, event_col, censoring_var
+
+    _check_event_column(data, event_var)
+    return data, event_var, None
 
 
 def _prepare_model_data(
@@ -213,22 +278,25 @@ def _build_result_df(
     fitted_model: CoxPHFitter,
     labels: Optional[Dict[str, str]] = None
 ) -> pd.DataFrame:
-    """Build Hazard Ratios DataFrame from fitted Cox model."""
+    """
+    Build Cox PH parameter table from fitted lifelines CoxPHFitter.summary.
+
+    Retains numeric values (log-hazard Coefficient, HazardRatio, std_error,
+    z_value, lifelines' exact 95% HR confidence limits, and numeric p-value);
+    display formatting is applied at presentation time in summary() and PDF reports.
+    """
     summary = fitted_model.summary.copy()
 
-    summary['HazardRatio'] = np.exp(summary['coef'])
-    summary['LowerCI']     = np.exp(summary['coef'] - 1.96 * summary['se(coef)'])
-    summary['UpperCI']     = np.exp(summary['coef'] + 1.96 * summary['se(coef)'])
-    summary['p-value']     = summary['p'].apply(
-        lambda p: "<0.001" if p < 0.001 else f"{p:.3f}"
-    )
-
-    result_df = summary[
-        ['HazardRatio', 'LowerCI', 'UpperCI', 'p-value']
-    ].reset_index()
-    result_df = result_df.rename(
-        columns={result_df.columns[0]: 'Variable'}
-    )
+    result_df = pd.DataFrame({
+        'Variable':    summary.index.astype(str),
+        'Coefficient': summary['coef'].astype(float).values,
+        'HazardRatio': summary['exp(coef)'].astype(float).values,
+        'std_error':   summary['se(coef)'].astype(float).values,
+        'z_value':     summary['z'].astype(float).values,
+        'LowerCI':     summary['exp(coef) lower 95%'].astype(float).values,
+        'UpperCI':     summary['exp(coef) upper 95%'].astype(float).values,
+        'p-value':     summary['p'].astype(float).values,
+    })
 
     if labels:
         result_df['Variable'] = (
@@ -322,6 +390,18 @@ class Survival(RAPID):
         self._setup_plots_map()
         super().__init__()
 
+    @property
+    def _summary_default_plots(self) -> Tuple[str, ...]:
+        """Default Kaplan-Meier plot displayed by summary() when plots is None."""
+        if (
+            self.group_var
+            and "compare_survival_curves" in self.plots_map
+            and self.group_var in self.model_data.columns
+            and (self.fitted_model is None or bool(getattr(self, "km_by_group", None)))
+        ):
+            return ("compare_survival_curves",)
+        return ("survival_curve",)
+
     # ======================================================================
     # PLOTS MAP
     # ======================================================================
@@ -405,12 +485,18 @@ class Survival(RAPID):
 
         km_model_config = KaplanMeierFitter()
 
-        # Record censoring_var only when it was used to derive _event_computed
-        censoring_var_used = (
-            censoring_var
-            if (censoring_var is not None and event_var is None)
-            else None
-        )
+        # Record effective censoring_var (explicit or auto-resolved 'CNSR')
+        if censoring_var is not None and event_var is None:
+            censoring_var_used = censoring_var
+        elif (
+            event_var is None
+            and censoring_var is None
+            and event_var_used == "_event_computed"
+            and "CNSR" in data.columns
+        ):
+            censoring_var_used = "CNSR"
+        else:
+            censoring_var_used = None
 
         # Record observed training categories for categorical predictors
         raw_predictors = list(independent_vars or [])
@@ -434,7 +520,7 @@ class Survival(RAPID):
             cox_model=cox_model,
             km_model_config=km_model_config,
             model_data=model_data,
-            duration_var=duration_var,
+            duration_var=duration_var or "AVAL",
             event_var=event_var_used,
             independent_vars=independent_vars or [],
             labels=labels,
@@ -629,6 +715,7 @@ class Survival(RAPID):
             "parameters": {
                 "duration_var":     self.duration_var,
                 "event_var":        self.event_var,
+                "censoring_var":    self.censoring_var,
                 "independent_vars": self.independent_vars,
                 "formula":          self.formula or "(matrix-based)",
                 "penalizer":        float(self._model.penalizer)

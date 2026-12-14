@@ -246,8 +246,20 @@ def validate_survival(
 
     if censoring_var is not None and event_var not in external_data.columns:
         _check_external_columns(external_data, [censoring_var])
+        cnsr_series = external_data[censoring_var].dropna()
+        if not cnsr_series.empty and not pd.api.types.is_bool_dtype(cnsr_series):
+            if not pd.api.types.is_numeric_dtype(cnsr_series) or not set(
+                cnsr_series.astype(float).unique().tolist()
+            ).issubset({0.0, 1.0}):
+                raise ValueError(
+                    f"Censoring column '{censoring_var}' in external_data must contain "
+                    "binary values (0=event, 1=censored)."
+                )
         ext_df = external_data.copy()
-        ext_df[event_var] = 1 - ext_df[censoring_var]
+        if ext_df[censoring_var].isna().any():
+            ext_df[event_var] = 1.0 - ext_df[censoring_var].astype(float)
+        else:
+            ext_df[event_var] = 1 - ext_df[censoring_var].astype(int)
     else:
         ext_df = external_data
 

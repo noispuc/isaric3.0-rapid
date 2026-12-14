@@ -258,6 +258,7 @@ def compute_survival_metrics(
         'c_index': c_index,
         'aic': aic,
         'bic': bic,
+        'log_likelihood': float(log_likelihood),
     }
 
     # Log-Likelihood Ratio Test
