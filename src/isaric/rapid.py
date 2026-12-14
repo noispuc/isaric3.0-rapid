@@ -653,7 +653,8 @@ class RAPID(ABC):
                 ctx.append(["random_seed", str(getattr(model, '_random_seed', '—'))])
                 if hasattr(model, 'model_info') and model.model_info:
                     for k in ['framework', 'method', 'N_observations',
-                               'N_variables', 'N_events', 'N_features']:
+                               'N_variables', 'N_events', 'N_events_pct',
+                               'N_censored', 'N_censored_pct', 'N_features']:
                         if k in model.model_info:
                             ctx.append([k, str(model.model_info[k])])
                 if report_sol is not None:
@@ -1000,10 +1001,39 @@ class RAPID(ABC):
                             f"Validation {i} — {entry.get('timestamp', '')}",
                             validation_entry if results else s_body,
                         ))
-                        for k, v in results.items():
+                        for step in entry.get('execution_log', []):
                             story.append(Paragraph(
-                                f"  {k}: {str(v)[:300]}", s_note
+                                escape(f"Executed {step['operation']}: {step['status']}"),
+                                s_note,
                             ))
+                        for k, v in results.items():
+                            if k == 'external' and isinstance(v, dict):
+                                story.append(Paragraph("External validation", s_note))
+                                for metric, value in v.items():
+                                    story.append(Paragraph(
+                                        escape(f"{metric}: {value}"), s_note,
+                                    ))
+                            elif k == 'subgroups' and isinstance(v, dict):
+                                story.append(Paragraph("Subgroup analysis", s_note))
+                                for group, metrics in v.items():
+                                    if isinstance(metrics, dict):
+                                        n = metrics.get('n', 'not available')
+                                        story.append(Paragraph(
+                                            escape(f"{group}: n={n}"), s_note,
+                                        ))
+                                        for metric, value in metrics.items():
+                                            if metric != 'n':
+                                                story.append(Paragraph(
+                                                    escape(f"{metric}: {value}"), s_note,
+                                                ))
+                                    else:
+                                        story.append(Paragraph(
+                                            escape(f"{group}: {metrics}"), s_note,
+                                        ))
+                            else:
+                                story.append(Paragraph(
+                                    escape(f"{k}: {str(v)[:300]}"), s_note,
+                                ))
                     story.append(Spacer(1, 0.1*inch))
 
                 # ── Decision ──────────────────────────────────────────────
@@ -1531,6 +1561,16 @@ class RAPID(ABC):
         # ── Step 4: Calculate metrics ─────────────────────────────────────
         self.metrics = self._calculate_metrics(metrics)
 
+        # Retain counts, adding percentages when the sample size is known.
+        info = getattr(self, "model_info", None)
+        if isinstance(info, dict):
+            n_obs = info.get("N_observations")
+            if isinstance(n_obs, (int, float)) and n_obs > 0:
+                for name in ("N_events", "N_censored"):
+                    count = info.get(name)
+                    if isinstance(count, (int, float)):
+                        info[f"{name}_pct"] = 100.0 * count / n_obs
+
         # ── Recalibration (after metrics) ─────────────────────────────────
         if recalibrate and _is_classifier and self.fitted_model is not None:
             if recalibrate_on == "train" and self.X_train_full is not None:
@@ -1691,7 +1731,13 @@ class RAPID(ABC):
                             "It has been replaced by 'bootstrap_metrics_ic' "
                             "and 'bootstrap_metrics_entropy'."
                         )
-                    raise ValueError(f"Unknown plot: {plot}")
+                    available = sorted(self.plots_map)
+                    raise ValueError(
+                        f"Unknown plot '{plot}'. "
+                        f"Available plots for {self.model_type}: "
+                        f"{', '.join(available) if available else '(none)'}. "
+                        "Choose one of the available plot names."
+                    )
             self._displayed_plots = list(plots)
         elif hasattr(self, '_default_plots') and self._default_plots:
             self._displayed_plots = [
@@ -1726,15 +1772,25 @@ class RAPID(ABC):
                     return str(v)
 
                 info_df["Value"] = info_df["Value"].apply(_fmt)
+                import textwrap
+                info_df["Value"] = info_df["Value"].apply(
+                    lambda value: textwrap.fill(
+                        value, width=60, break_long_words=False,
+                        break_on_hyphens=False,
+                    )
+                )
                 print(info_df.to_string(index=False))
                 print()
 
             # ======================================================================
-            # 1b. FIT METRICS (logistic classification metrics)
+            # 1b. FIT METRICS (logistic classification & goodness-of-fit metrics)
             # ======================================================================
             if self.model_type == "logistic" and self.metrics:
-                display_keys = ("sensitivity", "specificity", "recall", "precision",
-                                "f1", "ppv", "npv")
+                display_keys = (
+                    "sensitivity", "specificity", "recall", "precision",
+                    "f1", "ppv", "npv",
+                    "log_likelihood", "aic", "bic", "mcfadden_r2", "efron_r2",
+                )
                 metrics_df = DataFrame(
                     [
                         (_METRIC_LABELS.get(key, key), f"{self.metrics[key]:.4f}")
@@ -1747,6 +1803,35 @@ class RAPID(ABC):
                 print("FIT METRICS")
                 print("=" * 80)
                 print(metrics_df.to_string(index=False))
+                print()
+
+            # Validation results saved by validation() (external, sensitivity, etc.).
+            # Keep each call separate; do not merge results from different datasets.
+            if self._validation_log:
+                print("=" * 80)
+                print("VALIDATION RESULTS")
+                print("=" * 80)
+                for i, entry in enumerate(self._validation_log, 1):
+                    print(f"Validation {i} — {entry.get('timestamp', '')}")
+                    for step in entry.get('execution_log', []):
+                        print(f"  Executed {step['operation']}: {step['status']}")
+                    for name, result in entry.get('results', {}).items():
+                        print(f"  {name}:")
+                        if name == 'subgroups' and isinstance(result, dict):
+                            for group, metrics in result.items():
+                                if isinstance(metrics, dict):
+                                    n = metrics.get('n', 'not available')
+                                    print(f"    {group}: n={n}")
+                                    for metric, value in metrics.items():
+                                        if metric != 'n':
+                                            print(f"      {metric}: {value}")
+                                else:
+                                    print(f"    {group}: {metrics}")
+                        elif isinstance(result, dict):
+                            for metric, value in result.items():
+                                print(f"    {metric}: {value}")
+                        else:
+                            print(f"    {result}")
                 print()
 
             # ======================================================================
@@ -2088,6 +2173,13 @@ class RAPID(ABC):
         """
         self._check_state(self._STATE_FITTED, "validation")
 
+        if (external_data is None and not sensitivity and not subgroups
+                and not net_benefit):
+            raise ValueError(
+                "validation() requires at least one operation: "
+                "external_data, sensitivity=True, subgroups, or net_benefit=True."
+            )
+
         from datetime import datetime
 
         validation_results = {}
@@ -2112,8 +2204,19 @@ class RAPID(ABC):
         if net_benefit:
             validation_results['net_benefit'] = self._validate_net_benefit()
 
+        # Record exactly which requested operations executed and whether
+        # each returned a result. The underlying validation is unchanged.
+        execution_log = [
+            {
+                'operation': operation,
+                'status': 'result returned' if result is not None else 'no result returned',
+            }
+            for operation, result in validation_results.items()
+        ]
+
         # Accumulate in validation log
         log_entry = {
+            'execution_log': execution_log,
             'timestamp':     datetime.now().isoformat(),
             'external_data': str(type(external_data).__name__) if external_data is not None else None,
             'sensitivity':   sensitivity,

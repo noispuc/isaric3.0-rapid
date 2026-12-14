@@ -22,6 +22,21 @@ from typing import Dict, List, Optional
 import statsmodels.api as sm
 
 
+def _check_external_columns(external_data: pd.DataFrame, required_columns) -> None:
+    """Explain external dataset schema errors before selecting DataFrame columns."""
+    if not isinstance(external_data, pd.DataFrame):
+        raise TypeError("external_data must be a pandas DataFrame.")
+    if external_data.empty:
+        raise ValueError("external_data must not be empty.")
+    required = list(dict.fromkeys(required_columns))
+    missing = [col for col in required if col not in external_data.columns]
+    if missing:
+        raise ValueError(
+            f"External validation dataset is missing required columns: {missing}. "
+            f"Expected dependent/outcome and predictor columns: {required}."
+        )
+
+
 def validate_classification(
     fitted_model,
     external_data: pd.DataFrame,
@@ -55,6 +70,7 @@ def validate_classification(
     )
     from sklearn.linear_model import LogisticRegression as _LR
 
+    _check_external_columns(external_data, [dependent_var, *independent_vars])
     X_ext = external_data[independent_vars].copy()
     y_ext = external_data[dependent_var]
 
@@ -121,6 +137,9 @@ def validate_survival(
         Dictionary with: c_index, n_samples, n_events,
         and optionally brier_score.
     """
+    required = [duration_var, event_var]
+    required.extend(getattr(fitted_model, 'params_', pd.Series(dtype=float)).index)
+    _check_external_columns(external_data, required)
     n_events = int(external_data[event_var].sum())
 
     # Compute c_index on external data (not training c_index)
@@ -189,6 +208,7 @@ def validate_regression_sklearn(
         mean_squared_error, mean_absolute_error, r2_score,
     )
 
+    _check_external_columns(external_data, [dependent_var, *independent_vars])
     X_ext = external_data[independent_vars]
     y_ext = external_data[dependent_var]
 

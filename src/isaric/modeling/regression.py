@@ -747,16 +747,16 @@ class LogisticRegression(RAPID):
             info["converged"] = bool(self.fitted_model.converged)
 
         if hasattr(self.fitted_model, 'llf'):
-            info["log_likelihood"] = float(self.fitted_model.llf)
+            result["log_likelihood"] = float(self.fitted_model.llf)
         if hasattr(self.fitted_model, 'aic'):
-            info["aic"] = float(self.fitted_model.aic)
+            result["aic"] = float(self.fitted_model.aic)
         if hasattr(self.fitted_model, 'bic'):
-            info["bic"] = float(self.fitted_model.bic)
+            result["bic"] = float(self.fitted_model.bic)
 
         try:
             ll_model = self.fitted_model.llf
             ll_null = self.fitted_model.llnull
-            info["mcfadden_r2"] = float(1 - (ll_model / ll_null))
+            result["mcfadden_r2"] = float(1 - (ll_model / ll_null))
         except Exception:
             pass
 
@@ -768,7 +768,7 @@ class LogisticRegression(RAPID):
                 np.sum((y_array - fitted) ** 2) /
                 np.sum((y_array - y_mean) ** 2)
             )
-            info["efron_r2"] = float(efron)
+            result["efron_r2"] = float(efron)
         except Exception:
             pass
 
