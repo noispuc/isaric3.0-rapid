@@ -1248,37 +1248,150 @@ def deviance_residuals_plot(
 # TIME-DEPENDENT PLOTS (SURVIVAL)
 # ============================================================================
 
+def _format_brier_time(val: float) -> str:
+    """Format a scalar time value cleanly for Brier Score plot titles and legends."""
+    fval = float(val)
+    if abs(fval - round(fval)) < 1e-9:
+        return str(int(round(fval)))
+    return f"{fval:.2f}".rstrip("0").rstrip(".")
+
+
 def brier_score_plot(
     time_points: np.ndarray,
     brier_scores: np.ndarray,
-    target_time: float,
+    target_time: Optional[float] = None,
     title: Optional[str] = None,
+    xaxis_title: Optional[str] = None,
+    yaxis_title: str = "Brier Score (IPCW)",
+    time_unit: Optional[str] = None,
+    brier_at_target: Optional[float] = None,
+    integrated_brier_score: Optional[float] = None,
+    eval_range: Optional[Tuple[float, float]] = None,
+    show_constant_ref: bool = True,
     height: int = 500,
     width: int = 700,
-    backend: str = "plotly"
+    backend: str = "plotly",
 ):
     """
-    Generate a time-dependent Brier Score plot.
+    Generate a time-dependent IPCW Brier Score plot.
 
     Args:
-        time_points: Array of time points.
-        brier_scores: Array of Brier Score values.
-        target_time: Target time point (for reference line).
-        title: Plot title (default: auto-generated).
+        time_points: Array of strictly increasing evaluation time points.
+        brier_scores: Array of IPCW Brier Score values aligned with ``time_points``.
+        target_time: Optional target time point for vertical reference line
+            (drawn only when finite and within plotted ``time_points`` support).
+        title: Optional custom plot title. When ``None``, automatically displays
+            ``BS(target_time)``, ``IBS``, and the IBS evaluation interval.
+        xaxis_title: Optional x-axis title (defaults to ``"Time (<time_unit>)"``
+            when ``time_unit`` is provided, otherwise ``"Time"``).
+        yaxis_title: Y-axis title (default ``"Brier Score (IPCW)"``).
+        time_unit: Optional time unit label (e.g. ``"Days"``).
+        brier_at_target: Optional scalar Brier Score evaluated at ``target_time``.
+        integrated_brier_score: Optional Integrated Brier Score (IBS).
+        eval_range: Optional ``(t_min, t_max)`` tuple for the IBS interval.
+        show_constant_ref: If ``True`` (default), renders a reference line at
+            0.25 labeled strictly as the constant 50% probability reference
+            (not a universal threshold or maximum).
         height: Figure height in pixels.
         width: Figure width in pixels.
-        backend: "plotly" or "matplotlib".
+        backend: ``"plotly"`` or ``"matplotlib"``.
 
     Returns:
         Plotly Figure or Matplotlib Figure.
     """
+    t_arr = np.asarray(time_points, dtype=float).ravel()
+    bs_arr = np.asarray(brier_scores, dtype=float).ravel()
+    if len(t_arr) != len(bs_arr):
+        raise ValueError(
+            f"time_points and brier_scores must have equal length. "
+            f"Received {len(t_arr)} and {len(bs_arr)}."
+        )
+
+    unit_clean = (
+        str(time_unit).strip()
+        if time_unit is not None and str(time_unit).strip() and str(time_unit).strip().lower() != "time"
+        else ""
+    )
+    unit_suffix = f" {unit_clean}" if unit_clean else ""
+    effective_xaxis = (
+        xaxis_title
+        if xaxis_title is not None
+        else (f"Time ({unit_clean})" if unit_clean else "Time")
+    )
+
+    finite_mask = np.isfinite(t_arr) & np.isfinite(bs_arr)
+    t_valid = t_arr[finite_mask]
+    bs_valid = bs_arr[finite_mask]
+
+    target_supported = (
+        target_time is not None
+        and np.isfinite(float(target_time))
+        and len(t_valid) > 0
+        and float(t_valid.min()) - 1e-12 <= float(target_time) <= float(t_valid.max()) + 1e-12
+    )
+    effective_target = float(target_time) if target_supported else None
+
+    if eval_range is not None:
+        eff_range = (float(eval_range[0]), float(eval_range[1]))
+    elif len(t_valid) >= 2:
+        eff_range = (float(t_valid[0]), float(t_valid[-1]))
+    else:
+        eff_range = None
+
+    summary_parts: List[str] = []
+    if effective_target is not None:
+        t_lbl = _format_brier_time(effective_target)
+        if brier_at_target is not None and np.isfinite(float(brier_at_target)):
+            summary_parts.append(
+                f"BS(t={t_lbl}{unit_suffix}) = {float(brier_at_target):.4f}"
+            )
+        else:
+            summary_parts.append(f"t = {t_lbl}{unit_suffix}")
+
+    if integrated_brier_score is not None and np.isfinite(float(integrated_brier_score)):
+        if eff_range is not None:
+            r0 = _format_brier_time(eff_range[0])
+            r1 = _format_brier_time(eff_range[1])
+            summary_parts.append(
+                f"IBS[{r0}, {r1}{unit_suffix}] = {float(integrated_brier_score):.4f}"
+            )
+        else:
+            summary_parts.append(f"IBS = {float(integrated_brier_score):.4f}")
+
     if title is None:
-        title = f"Time-Dependent Brier Score (t={target_time})"
+        if summary_parts:
+            title = f"Time-Dependent Brier Score (IPCW) — {' | '.join(summary_parts)}"
+        else:
+            title = "Time-Dependent Brier Score (IPCW)"
 
     if backend == "plotly":
-        return _brier_score_plotly(time_points, brier_scores, target_time, title, height, width)
+        return _brier_score_plotly(
+            time_points=t_valid,
+            brier_scores=bs_valid,
+            target_time=effective_target,
+            brier_at_target=brier_at_target,
+            title=title,
+            xaxis_title=effective_xaxis,
+            yaxis_title=yaxis_title,
+            unit_suffix=unit_suffix,
+            show_constant_ref=show_constant_ref,
+            height=height,
+            width=width,
+        )
     elif backend == "matplotlib":
-        return _brier_score_matplotlib(time_points, brier_scores, target_time, title, height, width)
+        return _brier_score_matplotlib(
+            time_points=t_valid,
+            brier_scores=bs_valid,
+            target_time=effective_target,
+            brier_at_target=brier_at_target,
+            title=title,
+            xaxis_title=effective_xaxis,
+            yaxis_title=yaxis_title,
+            unit_suffix=unit_suffix,
+            show_constant_ref=show_constant_ref,
+            height=height,
+            width=width,
+        )
     else:
         raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
 
@@ -1490,23 +1603,74 @@ def _deviance_residuals_plotly(
 # PLOTLY BACKEND - TIME-DEPENDENT PLOTS
 # ============================================================================
 
-def _brier_score_plotly(time_points, brier_scores, target_time, title, height, width):
-    """Build Plotly Brier Score plot."""
+def _brier_score_plotly(
+    time_points: np.ndarray,
+    brier_scores: np.ndarray,
+    target_time: Optional[float],
+    brier_at_target: Optional[float],
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    unit_suffix: str,
+    show_constant_ref: bool,
+    height: int,
+    width: int,
+) -> go.Figure:
+    """Build Plotly IPCW Brier Score plot."""
     fig = go.Figure()
+    mode = 'markers' if len(time_points) == 1 else 'lines'
     fig.add_trace(go.Scatter(
-        x=time_points, y=brier_scores,
-        mode='lines',
+        x=time_points,
+        y=brier_scores,
+        mode=mode,
         line=dict(color='#2a9d8f', width=2),
-        name='Brier Score',
-        hovertemplate='Time: %{x:.1f}<br>Brier Score: %{y:.4f}<extra></extra>'
+        marker=dict(color='#2a9d8f', size=8),
+        name='Brier Score (IPCW)',
+        hovertemplate=(
+            f'{xaxis_title}: %{{x:.2f}}<br>Brier Score: %{{y:.4f}}<extra></extra>'
+        ),
     ))
-    fig.add_vline(x=target_time, line_dash="dash", line_color="red", opacity=0.7)
+
+    if show_constant_ref and len(time_points) > 0:
+        x_lo = float(time_points[0])
+        x_hi = float(time_points[-1]) if len(time_points) > 1 else x_lo + 1.0
+        fig.add_trace(go.Scatter(
+            x=[x_lo, x_hi],
+            y=[0.25, 0.25],
+            mode='lines',
+            line=dict(color='#777777', width=1.2, dash='dot'),
+            name='Constant 50% probability reference (0.25)',
+            hoverinfo='skip',
+        ))
+
+    if target_time is not None:
+        t_lbl = _format_brier_time(target_time)
+        fig.add_vline(
+            x=target_time,
+            line_dash="dash",
+            line_color="#e76f51",
+            opacity=0.8,
+        )
+        if brier_at_target is not None and np.isfinite(float(brier_at_target)):
+            fig.add_trace(go.Scatter(
+                x=[target_time],
+                y=[float(brier_at_target)],
+                mode='markers',
+                marker=dict(color='#e76f51', size=9, symbol='circle'),
+                name=f'Target (t={t_lbl}{unit_suffix}): {float(brier_at_target):.4f}',
+                hovertemplate=(
+                    f'Target t={t_lbl}{unit_suffix}<br>'
+                    f'Brier Score: {float(brier_at_target):.4f}<extra></extra>'
+                ),
+            ))
+
     fig.update_layout(
         title=title,
-        xaxis_title="Time",
-        yaxis_title="Brier Score",
-        height=height, width=width,
-        template='plotly_white'
+        xaxis_title=xaxis_title,
+        yaxis_title=yaxis_title,
+        height=height,
+        width=width,
+        template='plotly_white',
     )
     return fig
 
@@ -1572,16 +1736,77 @@ def _calibration_plotly(predicted_survival, observed_survival, target_time, titl
 # MATPLOTLIB BACKEND - TIME-DEPENDENT PLOTS
 # ============================================================================
 
-def _brier_score_matplotlib(time_points, brier_scores, target_time, title, height, width):
-    """Build Matplotlib Brier Score plot."""
-    fig, ax = plt.subplots(figsize=(width/100, height/100))
-    ax.plot(time_points, brier_scores, color='#2a9d8f', linewidth=2, label='Brier Score')
-    ax.axvline(x=target_time, color='red', linestyle='--', linewidth=1.5, alpha=0.7)
-    ax.set_xlabel("Time")
-    ax.set_ylabel("Brier Score")
-    ax.set_title(title)
+def _brier_score_matplotlib(
+    time_points: np.ndarray,
+    brier_scores: np.ndarray,
+    target_time: Optional[float],
+    brier_at_target: Optional[float],
+    title: str,
+    xaxis_title: str,
+    yaxis_title: str,
+    unit_suffix: str,
+    show_constant_ref: bool,
+    height: int,
+    width: int,
+) -> plt.Figure:
+    """Build Matplotlib IPCW Brier Score plot."""
+    fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+    if len(time_points) == 1:
+        ax.scatter(
+            time_points,
+            brier_scores,
+            color='#2a9d8f',
+            s=45,
+            label='Brier Score (IPCW)',
+            zorder=4,
+        )
+    else:
+        ax.plot(
+            time_points,
+            brier_scores,
+            color='#2a9d8f',
+            linewidth=2,
+            label='Brier Score (IPCW)',
+        )
+
+    if show_constant_ref and len(time_points) > 0:
+        ax.axhline(
+            y=0.25,
+            color='#777777',
+            linestyle=':',
+            linewidth=1.2,
+            label='Constant 50% probability reference (0.25)',
+        )
+
+    if target_time is not None:
+        t_lbl = _format_brier_time(target_time)
+        lbl = (
+            f"Target (t={t_lbl}{unit_suffix}): {float(brier_at_target):.4f}"
+            if brier_at_target is not None and np.isfinite(float(brier_at_target))
+            else f"Target (t={t_lbl}{unit_suffix})"
+        )
+        ax.axvline(
+            x=target_time,
+            color='#e76f51',
+            linestyle='--',
+            linewidth=1.5,
+            alpha=0.8,
+            label=lbl,
+        )
+        if brier_at_target is not None and np.isfinite(float(brier_at_target)):
+            ax.scatter(
+                [target_time],
+                [float(brier_at_target)],
+                color='#e76f51',
+                s=45,
+                zorder=5,
+            )
+
+    ax.set_xlabel(xaxis_title)
+    ax.set_ylabel(yaxis_title)
+    ax.set_title(title, fontsize=10)
     ax.grid(alpha=0.3)
-    ax.legend()
+    ax.legend(fontsize=8)
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
     fig.tight_layout()

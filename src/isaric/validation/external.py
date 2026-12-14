@@ -210,39 +210,89 @@ def validate_survival(
     required_columns: Optional[List[str]] = None,
     censoring_var: Optional[str] = None,
     training_categories: Optional[Dict[str, Set]] = None,
+    censoring_source: str = "external",
+    training_data: Optional[pd.DataFrame] = None,
+    min_censoring_prob: float = 0.05,
+    times: Optional[np.ndarray] = None,
 ) -> Dict:
     """
-    Validate a Cox PH model on an independent dataset.
+    Validate a fitted Cox PH model on an independent dataset without refitting
+    or modifying the prediction model.
 
-    Computes concordance index (C-index) on external_data using the
-    fitted model's score() method, which predicts partial hazards and
-    computes concordance against observed events.
+    Computes concordance index (C-index) on ``external_data`` and, when
+    ``target_time`` or ``times`` is provided, evaluates the Graf et al. (1999)
+    IPCW time-dependent Brier Score at ``target_time`` and the Integrated Brier
+    Score (IBS) over the valid follow-up interval (or exact requested ``times``).
 
-    When censoring_var is provided (e.g., CDISC CNSR where 1=censored) and
-    the internal event_var column is not present in external_data, derives
-    event_var = 1 - external_data[censoring_var] on a copy.
+    Methodological note on censoring reference population (``censoring_source``):
+    - ``"external"`` (default): estimates the censoring survival distribution
+      ``G(t) = P(C > t)`` via reverse Kaplan-Meier on the external cohort's
+      observed times and censoring indicators ``(T_ext, 1 - E_ext)``. External
+      outcomes are used **solely** to evaluate performance and compute IPCW
+      weights; the fitted Cox survival predictor ``S_hat(t | X)`` is never
+      refitted or recalibrated on external data. Using external censoring weights
+      avoids bias when the external site/era has a different follow-up or
+      censoring mechanism from the development cohort.
+    - ``"training"``: estimates ``G(t)`` from ``training_data``, appropriate for
+      internal split-sample or cross-validation workflows where train and test
+      share the same censoring distribution.
+
+    Methodological note on IBS comparability:
+    - Integrated Brier Score values across cohorts are only directly comparable
+      when evaluated on the **same integration grid** (pass the training
+      ``time_points`` array via ``times``). All requested ``times`` must lie
+      within valid support of the Cox model, censoring distribution, and
+      evaluation cohort; unsupported grids are never silently truncated or
+      extrapolated.
+
+    When ``censoring_var`` is provided (e.g., CDISC ``CNSR`` where 1=censored)
+    and ``event_var`` is not present in ``external_data``, derives
+    ``event_var = 1 - external_data[censoring_var]`` on a copy without mutating
+    the caller's DataFrame.
 
     Args:
-        fitted_model: Fitted CoxPHFitter.
-        external_data: Independent dataset.
+        fitted_model: Fitted CoxPHFitter (never refitted or mutated).
+        external_data: Independent validation dataset.
         duration_var: Time-to-event column.
         event_var: Event indicator column (1=event, 0=censored).
-        target_time: Optional time point for Brier score.
+        target_time: Optional target time point for IPCW Brier score.
         required_columns: Optional list of raw predictor column names expected
-            in external_data (avoids demanding internal dummy-encoded names).
+            in ``external_data`` (avoids demanding internal dummy-encoded names).
         censoring_var: Optional censoring indicator column used during training
-            to compute event_var = 1 - censoring_var.
+            to compute ``event_var = 1 - censoring_var``.
         training_categories: Optional mapping of categorical column names to
             the set of levels observed during training.
+        censoring_source: Censoring reference population for IPCW weights:
+            ``"external"`` (default) or ``"training"``.
+        training_data: Training DataFrame required when
+            ``censoring_source="training"``.
+        min_censoring_prob: Minimum censoring survival probability ``G(t)``
+            for numerical stability (default ``0.05``).
+        times: Optional strictly increasing 1D array of evaluation times for
+            exact matched-grid IBS comparison (never truncated or shifted).
 
     Returns:
-        Dictionary with: c_index, n_samples, n_events,
-        and optionally brier_score.
+        Dictionary with ``n_samples``, ``n_events``, ``c_index``, and when
+        ``target_time`` or ``times`` is provided: ``target_time``,
+        ``brier_score_at_target``, ``integrated_brier_score``,
+        ``censoring_source``, and evaluation metadata (``brier_eval_range``,
+        ``brier_n_points``, ``brier_grid_matched`` when ``times`` is supplied,
+        and ``brier_note`` when ``target_time`` or ``times`` is unsupported).
     """
     if not isinstance(external_data, pd.DataFrame):
         raise TypeError("external_data must be a pandas DataFrame.")
     if external_data.empty:
         raise ValueError("external_data must not be empty.")
+    if censoring_source not in ("external", "training"):
+        raise ValueError(
+            f"censoring_source must be 'external' or 'training'. "
+            f"Received: {censoring_source!r}"
+        )
+    if censoring_source == "training" and training_data is None:
+        raise ValueError(
+            "censoring_source='training' requires training_data to estimate "
+            "the training censoring distribution G(t)."
+        )
 
     if censoring_var is not None and event_var not in external_data.columns:
         _check_external_columns(external_data, [censoring_var])
@@ -264,51 +314,171 @@ def validate_survival(
         ext_df = external_data
 
     if required_columns is not None:
-        required = [duration_var, event_var, *required_columns]
+        required = list(dict.fromkeys([duration_var, event_var, *required_columns]))
     else:
         required = [duration_var, event_var]
         required.extend(getattr(fitted_model, 'params_', pd.Series(dtype=float)).index)
+        required = list(dict.fromkeys(required))
 
     _check_external_columns(ext_df, required)
     _check_unseen_categories(ext_df, training_categories)
 
-    n_events = int(ext_df[event_var].sum())
+    # Handle missing values in required outcome/predictor columns transparently
+    na_mask = ext_df[required].isna().any(axis=1)
+    if na_mask.any():
+        n_dropped = int(na_mask.sum())
+        cols_with_na = [c for c in required if ext_df[c].isna().any()]
+        warnings.warn(
+            f"Excluding {n_dropped} external validation observation(s) with "
+            f"missing values in {cols_with_na}.",
+            UserWarning,
+            stacklevel=2,
+        )
+        ext_eval_df = ext_df.loc[~na_mask]
+        if ext_eval_df.empty:
+            raise ValueError(
+                "External validation dataset has no complete observations remaining "
+                "after excluding missing values in required columns."
+            )
+    else:
+        ext_eval_df = ext_df
+
+    n_events = int(ext_eval_df[event_var].sum())
 
     # Compute c_index on external data (not training c_index)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
             c_index = fitted_model.score(
-                ext_df,
+                ext_eval_df,
                 scoring_method="concordance_index",
             )
             c_index = float(c_index)
-        except Exception:
+        except ZeroDivisionError:
             c_index = np.nan
     _raise_on_formulaic_unseen_warning(caught)
 
     result = {
-        'n_samples': int(len(ext_df)),
+        'n_samples': int(len(ext_eval_df)),
         'n_events':  n_events,
         'c_index':   c_index,
     }
 
-    # Optional Brier score at target_time
-    if target_time is not None:
+    # Optional IPCW Brier score at target_time and Integrated Brier Score
+    if target_time is not None or times is not None:
+        from isaric.modelevaluation.calibration import (
+            BrierSupportError,
+            survival_brier_score,
+        )
+
+        censoring_df = None
+        if censoring_source == "training":
+            if censoring_var is not None and event_var not in training_data.columns:
+                _check_external_columns(training_data, [duration_var, censoring_var])
+                censoring_df = training_data.copy()
+                if censoring_df[censoring_var].isna().any():
+                    censoring_df[event_var] = 1.0 - censoring_df[censoring_var].astype(float)
+                else:
+                    censoring_df[event_var] = 1 - censoring_df[censoring_var].astype(int)
+            else:
+                censoring_df = training_data
+
         try:
-            from isaric.modelevaluation.calibration import survival_brier_score
             brier_data = survival_brier_score(
                 fitted_model,
-                ext_df,
+                ext_eval_df,
                 duration_var=duration_var,
                 event_var=event_var,
                 target_time=target_time,
+                min_censoring_prob=min_censoring_prob,
+                times=times,
+                censoring_data=censoring_df,
+                censoring_source=censoring_source,
+                target_time_is_explicit=(target_time is not None),
             )
-            result['brier_score_at_target'] = float(
-                brier_data.get('brier_at_target', np.nan)
-            )
-        except Exception:
+            result['target_time'] = float(brier_data['target_time'])
+            result['brier_score_at_target'] = float(brier_data['brier_at_target'])
+            result['integrated_brier_score'] = float(brier_data['integrated_brier_score'])
+            result['brier_eval_range'] = brier_data['eval_range']
+            result['brier_n_points'] = int(len(brier_data['time_points']))
+            result['censoring_source'] = brier_data['censoring_source']
+            if times is not None:
+                result['brier_grid_matched'] = True
+        except BrierSupportError as exc:
+            if times is not None:
+                warnings.warn(
+                    f"External survival Brier/IBS on requested comparison grid is "
+                    f"undefined ({exc}). Returning NaN without altering target_time "
+                    f"or truncating the requested time grid.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            else:
+                warnings.warn(
+                    f"External survival Brier score at target_time={target_time} is "
+                    f"undefined ({exc}). Returning NaN without altering target_time.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            if target_time is not None:
+                result['target_time'] = float(target_time)
             result['brier_score_at_target'] = np.nan
+            result['integrated_brier_score'] = np.nan
+            result['censoring_source'] = censoring_source
+            result['brier_note'] = str(exc)
+
+            if times is not None:
+                result['brier_grid_matched'] = False
+                # Never truncate or shift an explicitly requested comparison grid.
+                # Only if target_time was also supplied, check whether the exact
+                # requested grid itself is valid independent of target_time.
+                if target_time is not None and n_events > 0:
+                    try:
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", UserWarning)
+                            ibs_exact = survival_brier_score(
+                                fitted_model,
+                                ext_eval_df,
+                                duration_var=duration_var,
+                                event_var=event_var,
+                                target_time=None,
+                                min_censoring_prob=min_censoring_prob,
+                                times=times,
+                                censoring_data=censoring_df,
+                                censoring_source=censoring_source,
+                                target_time_is_explicit=False,
+                            )
+                        result['integrated_brier_score'] = float(
+                            ibs_exact['integrated_brier_score']
+                        )
+                        result['brier_eval_range'] = ibs_exact['eval_range']
+                        result['brier_n_points'] = int(len(ibs_exact['time_points']))
+                        result['brier_grid_matched'] = True
+                    except BrierSupportError:
+                        pass
+            elif n_events > 0:
+                # No explicit grid requested: compute IBS over valid external interval
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", UserWarning)
+                        ibs_data = survival_brier_score(
+                            fitted_model,
+                            ext_eval_df,
+                            duration_var=duration_var,
+                            event_var=event_var,
+                            target_time=None,
+                            min_censoring_prob=min_censoring_prob,
+                            censoring_data=censoring_df,
+                            censoring_source=censoring_source,
+                            target_time_is_explicit=False,
+                        )
+                    result['integrated_brier_score'] = float(
+                        ibs_data['integrated_brier_score']
+                    )
+                    result['brier_eval_range'] = ibs_data['eval_range']
+                    result['brier_n_points'] = int(len(ibs_data['time_points']))
+                except BrierSupportError:
+                    pass
 
     return result
 

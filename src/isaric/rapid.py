@@ -90,6 +90,62 @@ def _fmt_survival_metric(key, value):
     return f"{num:.4f}"
 
 
+def _format_survival_metric_label(model: Any, key: str) -> str:
+    """Format Survival FIT METRICS label, appending IBS integration interval when available."""
+    if key == "integrated_brier_score":
+        info = getattr(model, "model_info", None)
+        params = info.get("parameters", {}) if isinstance(info, dict) else {}
+        eval_range = params.get("brier_eval_range") if isinstance(params, dict) else None
+        if (
+            isinstance(eval_range, (tuple, list))
+            and len(eval_range) == 2
+        ):
+            def _fmt_t(v: float) -> str:
+                fv = float(v)
+                if abs(fv - round(fv)) < 1e-9:
+                    return str(int(round(fv)))
+                return f"{fv:.2f}".rstrip("0").rstrip(".")
+
+            unit = str(info.get("time_unit", "") or "").strip() if isinstance(info, dict) else ""
+            unit_suffix = f" {unit}" if unit and unit.lower() != "time" else ""
+            return (
+                f"integrated_brier_score "
+                f"[{_fmt_t(eval_range[0])}, {_fmt_t(eval_range[1])}{unit_suffix}]"
+            )
+    return _METRIC_LABELS.get(key, key)
+
+
+def _sanitize_json_strict(obj: Any) -> Any:
+    """
+    Recursively sanitize Python/NumPy values for strict RFC 8259 JSON encoding
+    without mutating the input structure.
+
+    Non-finite floating-point values (NaN, +Inf, -Inf) are converted to None
+    (JSON null) so ``json.dumps(..., allow_nan=False)`` succeeds cleanly.
+    """
+    import math
+    import numpy as np
+
+    if obj is None or isinstance(obj, bool):
+        return obj
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        fval = float(obj)
+        return fval if math.isfinite(fval) else None
+    if isinstance(obj, str):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_strict(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_strict(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return [_sanitize_json_strict(v) for v in obj.tolist()]
+    return obj
+
+
 def _logistic_result_formatters():
     """Format parameter estimates for display while retaining numeric results."""
     return {
@@ -924,15 +980,32 @@ class RAPID(ABC):
                             continue
                         if report_sol is None and model.model_type == "survival":
                             val_str = _fmt_survival_metric(k, v)
+                            metric_label = _format_survival_metric_label(model, k)
                         else:
                             val_str = f"{v:.4f}" if isinstance(v, float) else str(v)
+                            metric_label = _METRIC_LABELS.get(k, k)
                         met.append([
-                            _METRIC_LABELS.get(k, k),
+                            metric_label,
                             val_str,
                         ])
                     t = Table(met, colWidths=[3*inch, 3*inch])
                     t.setStyle(_tbl_style())
                     story.append(t)
+                    if (
+                        report_sol is None
+                        and model.model_type == "survival"
+                        and (
+                            "brier_score" in active_metrics
+                            or "integrated_brier_score" in active_metrics
+                        )
+                    ):
+                        story.append(Paragraph(
+                            "Note: Training-cohort Brier Score and Integrated Brier Score "
+                            "(IPCW) reflect apparent (in-sample) performance, not independent "
+                            "external validation. IBS values are only directly comparable "
+                            "across cohorts when evaluated on identical integration grids.",
+                            s_note,
+                        ))
                     story.append(Spacer(1, 0.15*inch))
 
                 # ── Parameter table ───────────────────────────────────────
@@ -2089,14 +2162,15 @@ class RAPID(ABC):
                 print()
             elif self.model_type == "survival" and self.metrics:
                 display_keys = (
-                    "c_index", "aic", "bic", "log_likelihood",
+                    "c_index", "brier_score", "integrated_brier_score",
+                    "aic", "bic", "log_likelihood",
                     "median_survival",
                     "lrt_statistic", "lrt_p_value",
                     "logrank_statistic", "logrank_p_value",
                 )
                 metrics_rows = [
                     (
-                        _METRIC_LABELS.get(key, key),
+                        _format_survival_metric_label(self, key),
                         _fmt_survival_metric(key, self.metrics[key]),
                     )
                     for key in display_keys
@@ -2108,6 +2182,16 @@ class RAPID(ABC):
                     print("FIT METRICS")
                     print("=" * 80)
                     print(metrics_df.to_string(index=False))
+                    if (
+                        "brier_score" in self.metrics
+                        or "integrated_brier_score" in self.metrics
+                    ):
+                        print(
+                            "Note: Training-cohort brier_score and integrated_brier_score "
+                            "(IPCW) reflect apparent (in-sample) performance, not "
+                            "independent external validation. IBS comparisons across "
+                            "cohorts require identical integration grids."
+                        )
                     print()
 
             # Validation results saved by validation() (external, sensitivity, etc.).
@@ -2443,8 +2527,13 @@ class RAPID(ABC):
             metadata["serialized_model_role"] = report_sol["solution_role"]
             metadata["decision_status"] = report_sol["decision_status"]
 
+        metadata_json = json.dumps(
+            _sanitize_json_strict(metadata),
+            indent=2,
+            allow_nan=False,
+        )
         with zipfile.ZipFile(filename, 'w', zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr('metadata.json', json.dumps(metadata, indent=2))
+            zf.writestr('metadata.json', metadata_json)
             zf.writestr('model.pkl', pickle.dumps(estimator_to_save))
 
         self.saved_filename = filename
@@ -2456,7 +2545,9 @@ class RAPID(ABC):
         external_data: Optional[DataFrame] = None,
         sensitivity: bool = False,
         subgroups: Optional[Dict] = None,
-        net_benefit: bool = False
+        net_benefit: bool = False,
+        times: Optional[Any] = None,
+        censoring_source: Optional[str] = None,
     ) -> Dict:
         """
         Validate the trained model using independent external data.
@@ -2491,6 +2582,10 @@ class RAPID(ABC):
             subgroups: Dictionary defining subgroups for stratified
                 performance assessment.
             net_benefit: Enable Decision Curve Analysis (DCA).
+            times: Optional strictly increasing evaluation time grid for
+                Survival external IBS comparison (survival models only).
+            censoring_source: Optional IPCW censoring reference population
+                (``"external"`` or ``"training"``; survival models only).
 
         Returns:
             Dictionary with validation results for this call.
@@ -2507,15 +2602,32 @@ class RAPID(ABC):
                 "external_data, sensitivity=True, subgroups, or net_benefit=True."
             )
 
+        if (times is not None or censoring_source is not None) and self.model_type != "survival":
+            raise ValueError(
+                "Parameters 'times' and 'censoring_source' in validation() are "
+                f"only supported for survival models, not '{self.model_type}'."
+            )
+
         from datetime import datetime
 
         validation_results = {}
 
         # External validation — independent dataset
         if external_data is not None:
-            validation_results['external'] = self._validate_external(
-                external_data
-            )
+            if times is not None or censoring_source is not None:
+                ext_kwargs: Dict[str, Any] = {}
+                if times is not None:
+                    ext_kwargs["times"] = times
+                if censoring_source is not None:
+                    ext_kwargs["censoring_source"] = censoring_source
+                validation_results['external'] = self._validate_external(
+                    external_data,
+                    **ext_kwargs,
+                )
+            else:
+                validation_results['external'] = self._validate_external(
+                    external_data
+                )
 
         # Sensitivity
         if sensitivity:

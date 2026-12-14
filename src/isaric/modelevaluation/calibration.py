@@ -287,81 +287,737 @@ def survival_calibration(
     }
 
 
+class BrierSupportError(ValueError):
+    """
+    Raised when survival Brier Score / IPCW evaluation cannot be computed
+    meaningfully due to unsupported evaluation time(s), insufficient censoring
+    survival support (G(t) below threshold or zero), or insufficient event
+    information (e.g., zero observed events).
+
+    Subclasses ValueError so direct callers catching ValueError continue to
+    work while pipeline callers can distinguish expected support errors from
+    unexpected programming failures.
+    """
+
+
+def _extract_cox_predictor_columns(
+    fitted_model,
+    data: pd.DataFrame,
+    duration_var: str,
+    event_var: str,
+) -> List[str]:
+    """
+    Identify raw required predictor and strata column names for a fitted Cox model.
+
+    Does NOT silently filter out missing columns so ``_validate_and_clean_brier_frame``
+    raises an informative ``ValueError`` before downstream formulaic/Cox evaluation.
+    Uses ``Formula(formula).required_variables`` for formula models to avoid confusing
+    encoded design-matrix terms (e.g., ``C(TRTA)[T.Active]`` or ``AGE:SEX``) with raw
+    input column names.
+    """
+    cols: List[str] = []
+    formula = getattr(fitted_model, "formula", None)
+    if not formula:
+        inner_model = getattr(fitted_model, "_model", None)
+        formula = getattr(inner_model, "formula", None) if inner_model is not None else None
+
+    if formula:
+        from formulaic import Formula
+        cols.extend(sorted(Formula(formula).required_variables))
+    elif hasattr(fitted_model, "params_") and hasattr(fitted_model.params_, "index"):
+        # Non-formula (matrix-based) Cox models use raw DataFrame column names as params_.index
+        cols.extend(str(c) for c in fitted_model.params_.index)
+
+    strata = getattr(fitted_model, "strata", None)
+    if strata:
+        strata_cols = list(strata) if isinstance(strata, (list, tuple)) else [strata]
+        cols.extend(str(c) for c in strata_cols)
+
+    return [
+        c for c in dict.fromkeys(cols)
+        if c not in (duration_var, event_var)
+    ]
+
+
+def _validate_and_clean_brier_frame(
+    data: pd.DataFrame,
+    duration_var: str,
+    event_var: str,
+    predictor_cols: List[str],
+    context_label: str = "evaluation",
+) -> Tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """
+    Validate survival DataFrame columns, finite values, and binary events without
+    mutating the caller's DataFrame. Excludes rows with missing values only with
+    an explicit UserWarning so observations are never lost silently.
+    """
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError(f"{context_label} data must be a pandas DataFrame.")
+    if data.empty:
+        raise BrierSupportError(
+            f"Cannot compute survival Brier score: {context_label} dataset is empty."
+        )
+
+    required_cols = list(dict.fromkeys([duration_var, event_var, *predictor_cols]))
+    missing_cols = [c for c in required_cols if c not in data.columns]
+    if missing_cols:
+        raise ValueError(
+            f"{context_label} dataset is missing required column(s): {missing_cols}."
+        )
+
+    na_mask = data[required_cols].isna().any(axis=1)
+    if na_mask.any():
+        n_dropped = int(na_mask.sum())
+        cols_with_na = [c for c in required_cols if data[c].isna().any()]
+        warnings.warn(
+            f"Excluding {n_dropped} observation(s) from {context_label} data with "
+            f"missing values in {cols_with_na} before computing survival Brier score.",
+            UserWarning,
+            stacklevel=3,
+        )
+        clean_df = data.loc[~na_mask]
+    else:
+        clean_df = data
+
+    if clean_df.empty:
+        raise BrierSupportError(
+            f"Cannot compute survival Brier score: no complete observations remain "
+            f"in {context_label} data after excluding missing values."
+        )
+
+    try:
+        T = pd.to_numeric(clean_df[duration_var], errors="raise").to_numpy(dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Duration column '{duration_var}' in {context_label} data must be numeric."
+        ) from exc
+
+    if not np.all(np.isfinite(T)):
+        raise ValueError(
+            f"Duration column '{duration_var}' in {context_label} data contains "
+            f"non-finite values (NaN or Inf)."
+        )
+
+    event_series = clean_df[event_var]
+    if pd.api.types.is_bool_dtype(event_series):
+        E = event_series.to_numpy(dtype=int)
+    else:
+        try:
+            E_float = pd.to_numeric(event_series, errors="raise").to_numpy(dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Event column '{event_var}' in {context_label} data must contain "
+                f"binary values (0=censored, 1=event)."
+            ) from exc
+        if not np.all(np.isfinite(E_float)):
+            raise ValueError(
+                f"Event column '{event_var}' in {context_label} data contains "
+                f"non-finite values."
+            )
+        unique_e = set(np.unique(E_float).tolist())
+        if not unique_e.issubset({0.0, 1.0}):
+            bad_e = sorted(unique_e - {0.0, 1.0})
+            raise ValueError(
+                f"Event column '{event_var}' in {context_label} data must contain "
+                f"binary values (0=censored, 1=event). Found: {bad_e}."
+            )
+        E = E_float.astype(int)
+
+    for col in predictor_cols:
+        col_series = clean_df[col]
+        if pd.api.types.is_numeric_dtype(col_series) and not pd.api.types.is_bool_dtype(col_series):
+            vals = col_series.to_numpy(dtype=float)
+            if not np.all(np.isfinite(vals)):
+                raise ValueError(
+                    f"Predictor column '{col}' in {context_label} data contains "
+                    f"non-finite values (Inf/-Inf)."
+                )
+
+    return clean_df, T, E
+
+
+def _evaluate_km_survival(
+    kmf,
+    times: np.ndarray,
+    side: str = "right",
+) -> np.ndarray:
+    """
+    Evaluate a fitted KaplanMeierFitter survival function without calling
+    ``predict()`` (which collapses 1-element outputs via ``.squeeze()``).
+
+    Args:
+        kmf: Fitted lifelines KaplanMeierFitter.
+        times: 1D array of query times.
+        side: ``"right"`` for right-continuous G(t) = P(C > t), or ``"left"``
+            for left-continuous limit G(t-) = P(C >= t).
+
+    Returns:
+        1D float64 NumPy array aligned positionally with ``times``.
+    """
+    sf = kmf.survival_function_.iloc[:, 0]
+    c_times = sf.index.to_numpy(dtype=float)
+    c_vals = sf.to_numpy(dtype=float)
+    t_arr = np.asarray(times, dtype=float).ravel()
+
+    if len(c_times) == 0:
+        return np.ones(len(t_arr), dtype=float)
+
+    idx = np.searchsorted(c_times, t_arr, side=side) - 1
+    return np.where(
+        idx >= 0,
+        c_vals[np.clip(idx, 0, len(c_vals) - 1)],
+        1.0,
+    ).astype(float)
+
+
+def _predict_survival_matrix(
+    fitted_model,
+    eval_df: pd.DataFrame,
+    time_grid: np.ndarray,
+) -> np.ndarray:
+    """
+    Predict subject survival probabilities S_hat(t | X_i) in a single vectorized
+    call with shape ``(len(time_grid), len(eval_df))``.
+
+    Preserves exact subject alignment (including on shuffled non-contiguous
+    indices and one-row DataFrames) and enforces the exact survival boundary
+    ``S_hat(t | X_i) = 1.0`` for evaluation times strictly before the model's
+    first positive baseline cumulative hazard event time (avoiding lifelines'
+    left-endpoint ``np.interp`` clamping from the first fitted event time).
+    """
+    times_arr = np.asarray(time_grid, dtype=float).ravel()
+    n_times = len(times_arr)
+    n_obs = len(eval_df)
+
+    sf_raw = fitted_model.predict_survival_function(eval_df, times=times_arr)
+    if isinstance(sf_raw, pd.DataFrame):
+        if (
+            eval_df.index.is_unique
+            and sf_raw.columns.is_unique
+            and len(sf_raw.columns) == n_obs
+            and list(sf_raw.columns) != list(eval_df.index)
+            and set(sf_raw.columns) == set(eval_df.index)
+        ):
+            sf_raw = sf_raw.loc[:, eval_df.index]
+        S_mat = sf_raw.to_numpy(dtype=float, copy=True)
+    else:
+        S_mat = np.asarray(sf_raw, dtype=float).copy()
+
+    if S_mat.ndim == 0:
+        S_mat = S_mat.reshape(1, 1)
+    elif S_mat.ndim == 1:
+        if n_times == 1 and len(S_mat) == n_obs:
+            S_mat = S_mat.reshape(1, n_obs)
+        elif n_obs == 1 and len(S_mat) == n_times:
+            S_mat = S_mat.reshape(n_times, 1)
+
+    if S_mat.shape != (n_times, n_obs):
+        raise ValueError(
+            f"Predicted survival matrix has unexpected shape {S_mat.shape}; "
+            f"expected ({n_times}, {n_obs})."
+        )
+
+    # Enforce exact left boundary S(t | X) = 1.0 strictly before the first
+    # observed event in the fitted Cox baseline cumulative hazard.
+    bch = getattr(fitted_model, "baseline_cumulative_hazard_", None)
+    if isinstance(bch, pd.DataFrame) and not bch.empty:
+        strata = getattr(fitted_model, "strata", None)
+        if not strata:
+            h0_vals = bch.iloc[:, 0].to_numpy(dtype=float)
+            h0_times = bch.index.to_numpy(dtype=float)
+            pos_idx = np.where(h0_vals > 0.0)[0]
+            if len(pos_idx) == 0:
+                S_mat[:, :] = 1.0
+            else:
+                t_first_evt = float(h0_times[pos_idx[0]])
+                before_first = times_arr < t_first_evt
+                if np.any(before_first):
+                    S_mat[before_first, :] = 1.0
+        else:
+            strata_cols = list(strata) if isinstance(strata, (list, tuple)) else [strata]
+            h0_times = bch.index.to_numpy(dtype=float)
+            for key, grp_positions in eval_df.reset_index(drop=True).groupby(strata_cols).groups.items():
+                if key not in bch.columns:
+                    continue
+                h0_vals = bch[key].to_numpy(dtype=float)
+                pos_idx = np.where(h0_vals > 0.0)[0]
+                pos_arr = np.asarray(grp_positions, dtype=int)
+                if len(pos_idx) == 0:
+                    S_mat[:, pos_arr] = 1.0
+                else:
+                    t_first_evt = float(h0_times[pos_idx[0]])
+                    before_first = times_arr < t_first_evt
+                    if np.any(before_first):
+                        S_mat[np.ix_(before_first, pos_arr)] = 1.0
+
+    if not np.all(np.isfinite(S_mat)):
+        raise ValueError("Predicted survival probabilities contain non-finite values.")
+    if np.any(S_mat < -1e-6) or np.any(S_mat > 1.0 + 1e-6):
+        raise ValueError(
+            "Predicted survival probabilities must lie within [0, 1]."
+        )
+    return np.clip(S_mat, 0.0, 1.0)
+
+
+def _compute_graf_ipcw_brier(
+    T: np.ndarray,
+    E: np.ndarray,
+    S_mat: np.ndarray,
+    time_grid: np.ndarray,
+    G_T_minus: np.ndarray,
+    G_grid: np.ndarray,
+) -> np.ndarray:
+    """
+    Compute Graf et al. (1999) IPCW time-dependent Brier Score:
+
+        BS(t) = (1 / N) * sum_i [
+            I(T_i <= t, E_i = 1) * S_hat_i(t)^2 / G(T_i-)
+            + I(T_i > t) * (1 - S_hat_i(t))^2 / G(t)
+        ]
+
+    Uses left-continuous G(T_i-) for observed events and right-continuous G(t)
+    for event-free survivors. Never divides by zero or replaces invalid weights.
+    """
+    n_obs = len(T)
+    n_times = len(time_grid)
+    scores = np.empty(n_times, dtype=float)
+
+    for j, t in enumerate(time_grid):
+        g_t = float(G_grid[j])
+        if not np.isfinite(g_t) or g_t <= 0.0:
+            raise BrierSupportError(
+                f"Invalid IPCW censoring survival probability G(t={t:.4g}) = {g_t}. "
+                f"Cannot divide by zero or non-positive censoring weight."
+            )
+
+        is_event_by_t = (T <= t) & (E == 1)
+        if np.any(is_event_by_t):
+            g_evt = G_T_minus[is_event_by_t]
+            if not np.all(np.isfinite(g_evt)) or np.any(g_evt <= 0.0):
+                raise BrierSupportError(
+                    f"Encountered non-positive or non-finite IPCW weight G(T_i-) "
+                    f"for observed event(s) at or before t={t:.4g}."
+                )
+            term1 = float(np.sum((S_mat[j, is_event_by_t] ** 2) / g_evt))
+        else:
+            term1 = 0.0
+
+        is_after_t = T > t
+        if np.any(is_after_t):
+            term2 = float(np.sum(((1.0 - S_mat[j, is_after_t]) ** 2) / g_t))
+        else:
+            term2 = 0.0
+
+        score = (term1 + term2) / float(n_obs)
+        if not np.isfinite(score):
+            raise BrierSupportError(
+                f"Computed non-finite IPCW Brier Score at t={t:.4g}."
+            )
+        scores[j] = score
+
+    return scores
+
+
 def survival_brier_score(
     fitted_model,
     model_data: pd.DataFrame,
     duration_var: str,
     event_var: str,
-    target_time: float,
-    n_points: int = 100
-) -> Dict[str, np.ndarray]:
+    target_time: Optional[float] = None,
+    n_points: int = 100,
+    min_censoring_prob: float = 0.05,
+    times: Optional[np.ndarray] = None,
+    censoring_data: Optional[pd.DataFrame] = None,
+    censoring_source: str = "evaluation",
+    target_time_is_explicit: bool = True,
+) -> Dict:
     """
-    Compute IPCW Brier Score for survival models.
+    Compute Graf et al. (1999) IPCW time-dependent Brier Score and Integrated
+    Brier Score (IBS) for right-censored survival models.
 
-    Uses Inverse Probability of Censoring Weighting (IPCW) to estimate
-    the time-dependent Brier Score, which measures the mean squared
-    difference between predicted survival probabilities and observed
-    outcomes.
+    Mathematical definition:
+        BS(t) = (1 / N) * sum_i [
+            I(T_i <= t, E_i = 1) * S_hat(t | X_i)^2 / G(T_i-)
+            + I(T_i > t) * (1 - S_hat(t | X_i))^2 / G(t)
+        ]
+
+        IBS = (1 / (t_max - t_min)) * integral_{t_min}^{t_max} BS(t) dt
+
+    where:
+    - ``E_i = 1`` indicates an observed event and ``E_i = 0`` indicates right-censoring.
+    - ``G(t) = P(C > t)`` is estimated via reverse Kaplan-Meier
+      (``KaplanMeierFitter().fit(T_cens, event_observed=1 - E_cens)``).
+    - Observed events use the **left-continuous limit** ``G(T_i-)`` (strictly prior
+      to ``T_i``), while event-free survivors beyond ``t`` use right-continuous
+      ``G(t)``.
+    - Note on tie convention: using ``G(T_i-)`` with standard reverse KM handles
+      tied event and censoring times consistently with Graf et al. (1999) and
+      avoids right-continuous downward jumps at tied timestamps; this can differ
+      numerically from implementations such as ``scikit-survival`` on datasets
+      containing exact event/censoring ties, while coinciding on no-tie datasets.
+    - ``min_censoring_prob`` (default ``0.05``) is a configurable numerical-stability
+      policy preventing extreme right-tail IPCW variance explosion when ``G(t)``
+      approaches zero; it is not a universal statistical threshold.
+
+    Statistical assumptions:
+    - Marginal KM-IPCW assumes non-informative (conditionally independent)
+      right-censoring ``C ⟂ (T*, X)`` and positive censoring survival support
+      ``G(t) >= min_censoring_prob`` over the evaluation interval.
+    - When evaluated on the training cohort, Brier Score and IBS reflect
+      **apparent (in-sample)** performance rather than independent external
+      validation.
 
     Args:
-        fitted_model: Fitted lifelines CoxPHFitter.
-        model_data: DataFrame used for fitting.
+        fitted_model: Fitted lifelines ``CoxPHFitter`` (or compatible survival
+            model implementing ``predict_survival_function``).
+        model_data: Evaluation DataFrame (not mutated).
         duration_var: Time-to-event column.
-        event_var: Event indicator column (1=event, 0=censored).
-        target_time: Maximum time point for evaluation.
-        n_points: Number of time points (default 100).
+        event_var: Event indicator column (``1=event``, ``0=censored``).
+        target_time: Target evaluation time point. If ``None``, defaults to the
+            median observed duration when within valid support, falling back to
+            a valid effective time with a ``UserWarning``.
+        n_points: Number of grid points for the default time curve (default 100;
+            must be >= 2).
+        min_censoring_prob: Minimum censoring survival probability ``G(t)``
+            required for valid evaluation (default ``0.05``, in ``(0, 1]``).
+        times: Optional explicit strictly increasing 1D array of evaluation times.
+        censoring_data: Optional reference DataFrame containing ``duration_var``
+            and ``event_var`` used to estimate the censoring distribution ``G``
+            (e.g., training cohort when ``censoring_source="training"``). When
+            ``None``, ``G`` is estimated from ``model_data``.
+        censoring_source: Label describing the censoring reference population
+            (e.g., ``"evaluation"``, ``"external"``, ``"training"``).
+        target_time_is_explicit: If ``True`` (default when ``target_time`` is
+            passed), an unsupported ``target_time`` raises ``BrierSupportError``
+            (subclass of ``ValueError``). If ``False``, an unsupported default
+            ``target_time`` falls back to a valid effective time with a warning.
 
     Returns:
-        Dictionary with 'time_points' and 'brier_scores' arrays.
+        Dictionary containing:
+            - ``'time_points'``: 1D float64 NumPy array of strictly increasing
+              evaluation times spanning the usable follow-up interval.
+            - ``'brier_scores'``: 1D float64 NumPy array of IPCW Brier Scores.
+            - ``'target_time'``: Effective scalar evaluation time ``t*``.
+            - ``'brier_at_target'``: Scalar IPCW Brier Score at ``t*``.
+            - ``'brier_score'``: Alias equal to ``brier_at_target``.
+            - ``'integrated_brier_score'``: Trapezoidal IBS normalized by
+              ``time_points[-1] - time_points[0]`` (or ``np.nan`` if fewer than
+              two distinct valid times exist).
+            - ``'eval_range'``: Tuple ``(float(time_points[0]), float(time_points[-1]))``.
+            - ``'censoring_source'``: Censoring reference population label.
+
+    Raises:
+        ValueError / BrierSupportError: If inputs are invalid, zero observed
+            events are present, no valid censoring support exists, or an
+            explicit ``target_time`` / ``times`` falls outside valid support.
     """
     from lifelines import KaplanMeierFitter
 
-    # Trabalhar com vetores NumPy (evita problemas de índice)
-    T = model_data[duration_var].values
-    E = model_data[event_var].values
+    if not isinstance(min_censoring_prob, (int, float, np.number)) or not np.isfinite(min_censoring_prob):
+        raise ValueError(
+            f"min_censoring_prob must be a finite float in (0, 1]. Received: {min_censoring_prob!r}"
+        )
+    min_censoring_prob = float(min_censoring_prob)
+    if not (0.0 < min_censoring_prob <= 1.0):
+        raise ValueError(
+            f"min_censoring_prob must be in (0, 1]. Received: {min_censoring_prob}"
+        )
+    if times is None and (not isinstance(n_points, (int, np.integer)) or int(n_points) < 2):
+        raise ValueError(f"n_points must be an integer >= 2. Received: {n_points!r}")
 
-    max_data_time = T.max()
-    eval_time = min(target_time, max_data_time)
+    predictor_cols = _extract_cox_predictor_columns(
+        fitted_model, model_data, duration_var, event_var
+    )
+    eval_df, T, E = _validate_and_clean_brier_frame(
+        model_data,
+        duration_var=duration_var,
+        event_var=event_var,
+        predictor_cols=predictor_cols,
+        context_label="evaluation",
+    )
 
-    # Time points (from first event to eval_time)
-    min_time = T[E == 1].min() if (E == 1).any() else T.min()
-    time_points = np.linspace(min_time, eval_time, n_points)
-
-    # IPCW: Kaplan-Meier of censoring distribution
-    kmf_censoring = KaplanMeierFitter().fit(T, 1 - E)
-    # G_T avaliado nos tempos de cada paciente (vetor, alinhado com T)
-    G_T = kmf_censoring.predict(T).values
-
-    brier_scores = []
-    for t in time_points:
-        # Probabilidades preditas (vetor, alinhado com T)
-        predicted_probs = fitted_model.predict_survival_function(
-            model_data, times=[t]
-        ).squeeze().values
-
-        G_t = kmf_censoring.predict(t).values
-        # G_t é escalar disfarçado de array; extrair
-        G_t = float(np.atleast_1d(G_t)[0])
-
-        # Term 1: subjects with event before t
-        is_event_before_t = (T <= t) & (E == 1)
-        term1 = np.sum(
-            ((predicted_probs[is_event_before_t] - 0) ** 2)
-            / G_T[is_event_before_t]
+    if int(np.sum(E == 1)) == 0:
+        raise BrierSupportError(
+            "Cannot compute survival Brier score: evaluation dataset contains "
+            "zero observed events."
         )
 
-        # Term 2: subjects without event by t
-        is_after_t = T > t
-        term2 = np.sum(
-            ((predicted_probs[is_after_t] - 1) ** 2) / G_t
+    # Estimate censoring survival distribution G(t) = P(C > t) via reverse KM
+    if censoring_data is not None:
+        _, T_cens, E_cens = _validate_and_clean_brier_frame(
+            censoring_data,
+            duration_var=duration_var,
+            event_var=event_var,
+            predictor_cols=[],
+            context_label=f"censoring ({censoring_source})",
         )
+        effective_censoring_source = censoring_source
+    else:
+        T_cens, E_cens = T, E
+        effective_censoring_source = censoring_source
 
-        score = (term1 + term2) / len(model_data)
-        brier_scores.append(score)
+    kmf_censoring = KaplanMeierFitter()
+    kmf_censoring.fit(T_cens, event_observed=1 - E_cens)
+
+    c_sf = kmf_censoring.survival_function_.iloc[:, 0]
+    c_times = c_sf.index.to_numpy(dtype=float)
+    c_vals = c_sf.to_numpy(dtype=float)
+
+    # Determine valid follow-up support bounds without extrapolating beyond the
+    # trained Cox baseline survival horizon or usable censoring support.
+    t_min_allowed = min(0.0, float(T.min()))
+    t_max_eval = float(T.max())
+    t_max_cens_timeline = float(c_times[-1]) if len(c_times) > 0 else t_max_eval
+
+    t_max_model = np.inf
+    bs_attr = getattr(fitted_model, "baseline_survival_", None)
+    if isinstance(bs_attr, pd.DataFrame) and not bs_attr.empty:
+        t_max_model = float(bs_attr.index.to_numpy(dtype=float).max())
+
+    t_hard_upper = min(t_max_eval, t_max_cens_timeline, t_max_model)
+
+    # Find first censoring drop strictly below min_censoring_prob
+    below_thresh = np.where(c_vals < min_censoring_prob)[0]
+    t_cens_drop = float(c_times[below_thresh[0]]) if len(below_thresh) > 0 else np.inf
+
+    def _is_time_supported(t_val: float) -> Tuple[bool, str]:
+        if not np.isfinite(t_val):
+            return False, f"time {t_val!r} is not finite."
+        if t_val < t_min_allowed - 1e-12:
+            return (
+                False,
+                f"time {t_val:.4g} is below minimum allowed time {t_min_allowed:.4g}.",
+            )
+        if t_val > t_max_model + 1e-12:
+            return (
+                False,
+                f"time {t_val:.4g} exceeds trained Cox baseline survival horizon "
+                f"({t_max_model:.4g}); upper-tail extrapolation is not allowed.",
+            )
+        if t_val > t_max_eval + 1e-12:
+            return (
+                False,
+                f"time {t_val:.4g} exceeds evaluation follow-up horizon ({t_max_eval:.4g}).",
+            )
+        if t_val > t_max_cens_timeline + 1e-12:
+            return (
+                False,
+                f"time {t_val:.4g} exceeds censoring reference follow-up horizon "
+                f"({t_max_cens_timeline:.4g}).",
+            )
+        g_val = float(_evaluate_km_survival(kmf_censoring, np.array([t_val]), side="right")[0])
+        if not np.isfinite(g_val) or g_val <= 0.0 or g_val < min_censoring_prob:
+            return (
+                False,
+                f"censoring survival probability G(t={t_val:.4g}) = {g_val:.4f} is "
+                f"below min_censoring_prob={min_censoring_prob:.4g}.",
+            )
+        return True, ""
+
+    # Determine upper usable grid endpoint within valid support
+    supported_obs_mask = (T <= t_hard_upper + 1e-12) & (T < t_cens_drop)
+    G_obs_right = _evaluate_km_survival(kmf_censoring, T, side="right")
+    supported_obs_mask &= G_obs_right >= min_censoring_prob
+
+    if np.any(supported_obs_mask):
+        t_upper_usable = float(T[supported_obs_mask].max())
+    else:
+        supported_c_mask = (c_times <= t_hard_upper + 1e-12) & (c_vals >= min_censoring_prob)
+        if np.any(supported_c_mask):
+            t_upper_usable = float(c_times[supported_c_mask].max())
+        else:
+            raise BrierSupportError(
+                f"No valid evaluation time satisfies G(t) >= {min_censoring_prob:.4g} "
+                f"within follow-up support."
+            )
+
+    # First observed event within usable support (for default grid lower bound)
+    evt_times = T[E == 1]
+    evt_in_support = evt_times[evt_times <= t_upper_usable + 1e-12]
+    if len(evt_in_support) == 0:
+        raise BrierSupportError(
+            f"No observed events occur within valid censoring support "
+            f"(t <= {t_upper_usable:.4g} with G(t) >= {min_censoring_prob:.4g})."
+        )
+    t_first_event = float(evt_in_support.min())
+
+    # Validate explicit times grid first (when supplied) so implicit target_time
+    # selection stays strictly inside the supplied grid range.
+    validated_explicit_times: Optional[np.ndarray] = None
+    if times is not None:
+        validated_explicit_times = np.asarray(times, dtype=float).ravel()
+        if len(validated_explicit_times) == 0:
+            raise ValueError("times must contain at least one evaluation time.")
+        if not np.all(np.isfinite(validated_explicit_times)):
+            raise ValueError("times must contain only finite values.")
+        if len(validated_explicit_times) >= 2 and not np.all(np.diff(validated_explicit_times) > 0.0):
+            raise ValueError("times must be strictly increasing.")
+        for t_val in validated_explicit_times:
+            ok, reason = _is_time_supported(float(t_val))
+            if not ok:
+                raise BrierSupportError(
+                    f"Evaluation time t={t_val:.4g} in 'times' is outside valid "
+                    f"support [{t_min_allowed:.4g}, {t_upper_usable:.4g}]: {reason}"
+                )
+
+    # Resolve target_time (explicit vs default)
+    is_explicit = (target_time is not None) and bool(target_time_is_explicit)
+    if target_time is None:
+        median_t = float(np.median(T))
+        if validated_explicit_times is not None:
+            t_lo = float(validated_explicit_times[0])
+            t_hi = float(validated_explicit_times[-1])
+            med_ok, _ = _is_time_supported(median_t)
+            if med_ok and (t_lo - 1e-12 <= median_t <= t_hi + 1e-12):
+                effective_target_time = median_t
+            else:
+                # Choose a valid actual knot from the supplied time grid (closest to median_t)
+                nearest_knot_idx = int(
+                    np.argmin(np.abs(validated_explicit_times - median_t))
+                )
+                effective_target_time = float(validated_explicit_times[nearest_knot_idx])
+        else:
+            candidate_target = median_t
+            target_ok, target_reason = _is_time_supported(candidate_target)
+            if target_ok:
+                effective_target_time = candidate_target
+            else:
+                supported_T = T[supported_obs_mask]
+                if len(supported_T) > 0:
+                    fallback_cand = float(np.median(supported_T))
+                    fb_ok, _ = _is_time_supported(fallback_cand)
+                    effective_target_time = fallback_cand if fb_ok else t_upper_usable
+                else:
+                    effective_target_time = t_upper_usable
+
+                fb_final_ok, fb_reason = _is_time_supported(effective_target_time)
+                if not fb_final_ok:
+                    raise BrierSupportError(
+                        f"Unable to determine a valid effective target_time within support: {fb_reason}"
+                    )
+                warnings.warn(
+                    f"Default target_time={candidate_target:.4g} is outside valid IPCW "
+                    f"support ({target_reason}); using effective target_time="
+                    f"{effective_target_time:.4g} within [{t_first_event:.4g}, {t_upper_usable:.4g}].",
+                    UserWarning,
+                    stacklevel=2,
+                )
+    else:
+        try:
+            candidate_target = float(target_time)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"target_time must be a finite number. Received: {target_time!r}"
+            ) from exc
+
+        target_ok, target_reason = _is_time_supported(candidate_target)
+        if target_ok:
+            effective_target_time = candidate_target
+        elif is_explicit:
+            raise BrierSupportError(
+                f"Explicit target_time={candidate_target:.4g} is outside valid follow-up "
+                f"support [{t_min_allowed:.4g}, {t_upper_usable:.4g}]: {target_reason}"
+            )
+        else:
+            # Default target_time fallback: prefer median of supported durations
+            supported_T = T[supported_obs_mask]
+            if len(supported_T) > 0:
+                fallback_cand = float(np.median(supported_T))
+                fb_ok, _ = _is_time_supported(fallback_cand)
+                effective_target_time = fallback_cand if fb_ok else t_upper_usable
+            else:
+                effective_target_time = t_upper_usable
+
+            fb_final_ok, fb_reason = _is_time_supported(effective_target_time)
+            if not fb_final_ok:
+                raise BrierSupportError(
+                    f"Unable to determine a valid effective target_time within support: {fb_reason}"
+                )
+            warnings.warn(
+                f"Default target_time={candidate_target:.4g} is outside valid IPCW "
+                f"support ({target_reason}); using effective target_time="
+                f"{effective_target_time:.4g} within [{t_first_event:.4g}, {t_upper_usable:.4g}].",
+                UserWarning,
+                stacklevel=2,
+            )
+
+    # Build evaluation time grid
+    if validated_explicit_times is not None:
+        time_points = validated_explicit_times.copy()
+        # When target_time was implicit (None) and median_t lay strictly inside the
+        # supplied range between knots, ensure exact target_time inclusion while
+        # keeping endpoints and strict monotonicity intact.
+        if (
+            target_time is None
+            and not np.any(np.isclose(time_points, effective_target_time, rtol=0.0, atol=1e-12))
+        ):
+            time_points = np.sort(np.append(time_points, effective_target_time))
+            keep = np.concatenate(([True], np.diff(time_points) > 1e-12))
+            time_points = time_points[keep]
+            nearest_idx = int(np.argmin(np.abs(time_points - effective_target_time)))
+            if abs(time_points[nearest_idx] - effective_target_time) <= 1e-12:
+                time_points[nearest_idx] = effective_target_time
+    else:
+        t_grid_min = min(t_first_event, effective_target_time)
+        t_grid_max = max(t_upper_usable, effective_target_time)
+        if t_grid_max <= t_grid_min + 1e-12:
+            time_points = np.array([effective_target_time], dtype=float)
+        else:
+            base_grid = np.linspace(t_grid_min, t_grid_max, int(n_points), dtype=float)
+            # Ensure exact effective_target_time is present as a grid knot
+            if not np.any(np.isclose(base_grid, effective_target_time, rtol=0.0, atol=1e-12)):
+                base_grid = np.sort(np.append(base_grid, effective_target_time))
+            # Filter any floating-point duplicates while maintaining strict increase
+            keep = np.concatenate(([True], np.diff(base_grid) > 1e-12))
+            time_points = base_grid[keep]
+            # Snap nearest knot to exact effective_target_time
+            nearest_idx = int(np.argmin(np.abs(time_points - effective_target_time)))
+            if abs(time_points[nearest_idx] - effective_target_time) <= 1e-12:
+                time_points[nearest_idx] = effective_target_time
+
+    # Evaluate IPCW weights: left-continuous G(T_i-) for events, right-continuous G(t) for survivors
+    G_T_minus = _evaluate_km_survival(kmf_censoring, T, side="left")
+
+    # Compute survival predictions & Brier scores on the grid (+ exact target_time if not in custom times)
+    target_matches = np.where(np.isclose(time_points, effective_target_time, rtol=0.0, atol=1e-12))[0]
+    if len(target_matches) > 0:
+        query_times = time_points
+        S_mat = _predict_survival_matrix(fitted_model, eval_df, query_times)
+        G_grid = _evaluate_km_survival(kmf_censoring, query_times, side="right")
+        brier_scores = _compute_graf_ipcw_brier(T, E, S_mat, query_times, G_T_minus, G_grid)
+        brier_at_target = float(brier_scores[target_matches[0]])
+    else:
+        query_times = np.append(time_points, effective_target_time)
+        S_mat_all = _predict_survival_matrix(fitted_model, eval_df, query_times)
+        G_grid_all = _evaluate_km_survival(kmf_censoring, query_times, side="right")
+        brier_all = _compute_graf_ipcw_brier(T, E, S_mat_all, query_times, G_T_minus, G_grid_all)
+        brier_scores = brier_all[:-1]
+        brier_at_target = float(brier_all[-1])
+
+    # Integrated Brier Score via normalized trapezoidal rule
+    if len(time_points) >= 2 and (time_points[-1] - time_points[0]) > 0.0:
+        ibs = float(
+            np.trapezoid(brier_scores, time_points)
+            / (time_points[-1] - time_points[0])
+        )
+    else:
+        ibs = float("nan")
+        warnings.warn(
+            "Integrated Brier Score (IBS) is undefined because fewer than two "
+            "distinct valid evaluation times exist in follow-up support.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     return {
         'time_points': time_points,
-        'brier_scores': np.array(brier_scores)
+        'brier_scores': brier_scores,
+        'target_time': float(effective_target_time),
+        'brier_at_target': float(brier_at_target),
+        'brier_score': float(brier_at_target),
+        'integrated_brier_score': float(ibs),
+        'eval_range': (float(time_points[0]), float(time_points[-1])),
+        'censoring_source': str(effective_censoring_source),
     }
 
 

@@ -535,6 +535,7 @@ class Survival(RAPID):
         group_var: Optional[str] = None,
         censoring_var: Optional[str] = None,
         training_categories: Optional[Dict[str, set]] = None,
+        target_time_explicit: bool = False,
         **kwargs
     ):
         # Cox (primary)
@@ -551,6 +552,10 @@ class Survival(RAPID):
         self.time_unit        = time_unit
         self.formula          = formula
         self.target_time      = target_time
+        self._target_time_explicit = bool(target_time_explicit)
+        self._effective_target_time = target_time
+        self._brier_results   = None
+        self._brier_cache_key = None
         self.group_var        = group_var
         self._training_categories = training_categories or {}
 
@@ -728,6 +733,7 @@ class Survival(RAPID):
             group_var=group_var,
             censoring_var=censoring_var_used,
             training_categories=training_categories,
+            target_time_explicit=(target_time is not None),
         )
 
     # ======================================================================
@@ -898,8 +904,72 @@ class Survival(RAPID):
             )
             result['logrank_p_value'] = self.logrank_results['p_value']
 
+        # Apparent / in-sample IPCW Brier Score and Integrated Brier Score
+        # (training-data performance; not independent external validation)
+        import warnings
+        from isaric.modelevaluation.calibration import (
+            BrierSupportError,
+            survival_brier_score,
+        )
+        self._brier_results = None
+        self._brier_cache_key = None
+        self._effective_target_time = self.target_time
+        try:
+            brier_res = survival_brier_score(
+                self.fitted_model,
+                self.model_data,
+                duration_var=self.duration_var,
+                event_var=self.event_var,
+                target_time=self.target_time,
+                censoring_source="training",
+                target_time_is_explicit=self._target_time_explicit,
+            )
+            result['brier_score'] = float(brier_res['brier_score'])
+            result['integrated_brier_score'] = float(
+                brier_res['integrated_brier_score']
+            )
+            self._brier_results = brier_res
+            self._brier_cache_key = self._brier_cache_signature()
+            self._effective_target_time = float(brier_res['target_time'])
+        except BrierSupportError as exc:
+            warnings.warn(
+                f"Apparent survival Brier score/IBS undefined on training data: {exc}",
+                UserWarning,
+                stacklevel=2,
+            )
+            result['brier_score'] = float('nan')
+            result['integrated_brier_score'] = float('nan')
+
         # Model info
         n_events = int(self.y.sum())
+        params_info = {
+            "duration_var":     self.duration_var,
+            "event_var":        self.event_var,
+            "censoring_var":    self.censoring_var,
+            "independent_vars": self.independent_vars,
+            "formula":          self.formula or "(matrix-based)",
+            "penalizer":        float(self._model.penalizer)
+                                if hasattr(self._model, 'penalizer')
+                                else None,
+            "target_time":      self.target_time,
+            "group_var":        self.group_var,
+        }
+        if (
+            self._effective_target_time is not None
+            and self.target_time is not None
+            and not np.isclose(
+                float(self._effective_target_time),
+                float(self.target_time),
+                rtol=0.0,
+                atol=1e-12,
+            )
+        ):
+            params_info["effective_target_time"] = float(self._effective_target_time)
+        if self._brier_results is not None and "eval_range" in self._brier_results:
+            params_info["brier_eval_range"] = tuple(
+                float(x) for x in self._brier_results["eval_range"]
+            )
+
         self.model_info = {
             "model_type":     self.model_type,
             "framework":      "lifelines",
@@ -910,18 +980,7 @@ class Survival(RAPID):
             "N_censored":     len(self.y) - n_events,
             "N_features":     len(self.independent_vars),
             "time_unit":      self.time_unit,
-            "parameters": {
-                "duration_var":     self.duration_var,
-                "event_var":        self.event_var,
-                "censoring_var":    self.censoring_var,
-                "independent_vars": self.independent_vars,
-                "formula":          self.formula or "(matrix-based)",
-                "penalizer":        float(self._model.penalizer)
-                                    if hasattr(self._model, 'penalizer')
-                                    else None,
-                "target_time":      self.target_time,
-                "group_var":        self.group_var,
-            },
+            "parameters":     params_info,
         }
 
         if 'c_index' in result:
@@ -996,12 +1055,47 @@ class Survival(RAPID):
             'std_score':  float(np.std(cv_c_indices)),
         }
 
+    def _brier_cache_signature(self) -> Tuple:
+        """Identity signature validating cached training Brier/IBS results."""
+        return (
+            id(self.fitted_model),
+            id(self.model_data),
+            self.duration_var,
+            self.event_var,
+            self.target_time,
+            self._target_time_explicit,
+        )
+
+    def _get_training_brier_results(self) -> Dict:
+        """
+        Return cached training Brier/IBS results when inputs and fitted model
+        match; otherwise compute and cache them. Never used for external data.
+        """
+        sig = self._brier_cache_signature()
+        if self._brier_results is not None and self._brier_cache_key == sig:
+            return self._brier_results
+
+        from isaric.modelevaluation.calibration import survival_brier_score
+
+        data = survival_brier_score(
+            self.fitted_model,
+            self.model_data,
+            duration_var=self.duration_var,
+            event_var=self.event_var,
+            target_time=self.target_time,
+            censoring_source="training",
+            target_time_is_explicit=self._target_time_explicit,
+        )
+        self._brier_results = data
+        self._brier_cache_key = sig
+        self._effective_target_time = float(data['target_time'])
+        return data
+
     def _calibration_curve(self):
         """Survival calibration, Brier Score, and ROC."""
         import warnings
         from isaric.modelevaluation.calibration import (
             survival_calibration,
-            survival_brier_score,
             survival_roc,
         )
 
@@ -1019,13 +1113,7 @@ class Survival(RAPID):
             warnings.warn(f"Calibration failed: {e}")
 
         try:
-            result['brier_score'] = survival_brier_score(
-                self.fitted_model,
-                self.model_data,
-                duration_var=self.duration_var,
-                event_var=self.event_var,
-                target_time=self.target_time,
-            )
+            result['brier_score'] = self._get_training_brier_results()
         except Exception as e:
             warnings.warn(f"Brier score failed: {e}")
 
@@ -1070,7 +1158,12 @@ class Survival(RAPID):
             test_size=test_size,
         )
 
-    def _validate_external(self, external_data):
+    def _validate_external(
+        self,
+        external_data,
+        censoring_source: str = "external",
+        times: Optional[np.ndarray] = None,
+    ):
         """Validate Cox model on external independent dataset."""
         from isaric.validation.external import validate_survival
 
@@ -1088,6 +1181,9 @@ class Survival(RAPID):
             required_columns=raw_predictors,
             censoring_var=getattr(self, "censoring_var", None),
             training_categories=getattr(self, "_training_categories", None),
+            censoring_source=censoring_source,
+            training_data=self.model_data,
+            times=times,
         )
 
     def _validate_bootstrap(self, n_iterations=1000):
@@ -1434,21 +1530,19 @@ class Survival(RAPID):
         )
 
     def _brier_score(self, backend="plotly"):
-        """Time-dependent Brier score plot."""
+        """Time-dependent IPCW Brier score plot (on-demand; reuses cached training curve)."""
         from isaric.visualization.survivalcurves import brier_score_plot
-        from isaric.modelevaluation.calibration import survival_brier_score
 
-        data = survival_brier_score(
-            self.fitted_model,
-            self.model_data,
-            duration_var=self.duration_var,
-            event_var=self.event_var,
-            target_time=self.target_time,
-        )
+        data = self._get_training_brier_results()
         return brier_score_plot(
             time_points=data['time_points'],
             brier_scores=data['brier_scores'],
-            target_time=self.target_time,
+            target_time=data['target_time'],
+            xaxis_title=f"Time ({self.time_unit})",
+            time_unit=self.time_unit,
+            brier_at_target=data['brier_at_target'],
+            integrated_brier_score=data['integrated_brier_score'],
+            eval_range=data['eval_range'],
             backend=backend,
         )
 
