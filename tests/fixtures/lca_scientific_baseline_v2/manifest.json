@@ -1,0 +1,1037 @@
+{
+  "baseline_schema_version": "v2",
+  "baseline_name": "RAPID LCA Scientific Baseline v2",
+  "algorithm_source_commit_short": "31a75c8",
+  "algorithm_source_commit_full": "31a75c8bdfa1202587e82213e9d81ed73a200692",
+  "historical_reference_commit_short": "c2b15e1",
+  "historical_reference_commit_full": "c2b15e10d309ac3127f9937369b7a5013ad7632a",
+  "phase3b1_blrt_reference_commit_short": "1c31e9c",
+  "phase3b1_blrt_reference_commit_full": "1c31e9c820fb69a69f07c62be3aae8b873c77735",
+  "provenance_note": "Generated from finalized LCA algorithm commit 31a75c8. The baseline fixture commit SHA is intentionally omitted from this manifest to avoid self-referential commit hashes.",
+  "generated_at_utc": "2026-12-15T12:05:11Z",
+  "software_versions": {
+    "rapid": "0.2.0",
+    "python": "3.12.14",
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1",
+    "stepmix": "3.0.0",
+    "plotly": "7.1.0",
+    "matplotlib": "3.11.2",
+    "statsmodels": "0.15.0",
+    "lifelines": "0.30.3"
+  },
+  "dataset_identification": {
+    "tracked_datasets": [
+      {
+        "id": "synthetic_true_k3_n150_p13_seed42",
+        "type": "synthetic_only",
+        "n_observations": 150,
+        "n_measurement_vars": 13,
+        "measurement_vars": [
+          "Fever",
+          "Myalgia",
+          "Headache",
+          "Rash",
+          "Vomiting",
+          "Nausea",
+          "Back pain",
+          "Conjunctivitis",
+          "Arthritis",
+          "Arthralgia",
+          "Petechiae",
+          "Tourniquet test",
+          "Retro-orbital pain"
+        ],
+        "true_k": 3,
+        "contains_sensitive_data": false
+      },
+      {
+        "id": "synthetic_true_k1_null_n150_p13_seed777",
+        "type": "synthetic_only",
+        "n_observations": 150,
+        "n_measurement_vars": 13,
+        "measurement_vars": [
+          "Fever",
+          "Myalgia",
+          "Headache",
+          "Rash",
+          "Vomiting",
+          "Nausea",
+          "Back pain",
+          "Conjunctivitis",
+          "Arthritis",
+          "Arthralgia",
+          "Petechiae",
+          "Tourniquet test",
+          "Retro-orbital pain"
+        ],
+        "true_k": 1,
+        "contains_sensitive_data": false
+      }
+    ],
+    "clinical_data_policy": "No clinical records, Feather extracts, or clinical aggregate summaries are included in the tracked baseline. Optional local clinical validation remains strictly untracked and local-only."
+  },
+  "synthetic_generators": {
+    "synthetic_true_k3_n150_p13_seed42": {
+      "function": "tests.lca.synthetic_data.generate_synthetic_lca_data",
+      "parameters": {
+        "n_samples": 150,
+        "seed": 42,
+        "include_outcome": true
+      },
+      "true_class_proportions": [
+        0.5,
+        0.3,
+        0.2
+      ],
+      "base_item_probabilities": [
+        [
+          0.92,
+          0.78,
+          0.82,
+          0.12,
+          0.1,
+          0.15,
+          0.18,
+          0.05,
+          0.08,
+          0.2,
+          0.06,
+          0.08,
+          0.22
+        ],
+        [
+          0.85,
+          0.55,
+          0.65,
+          0.68,
+          0.75,
+          0.8,
+          0.3,
+          0.15,
+          0.12,
+          0.35,
+          0.18,
+          0.15,
+          0.35
+        ],
+        [
+          0.95,
+          0.88,
+          0.9,
+          0.55,
+          0.65,
+          0.7,
+          0.78,
+          0.35,
+          0.6,
+          0.85,
+          0.82,
+          0.78,
+          0.85
+        ]
+      ],
+      "zero_variance_guard": "Flips row 0 indicator if any column is all-0 or all-1"
+    },
+    "synthetic_true_k1_null_n150_p13_seed777": {
+      "function": "scripts.lca.generate_scientific_baseline_v2.generate_synthetic_null_k1_data",
+      "parameters": {
+        "n_samples": 150,
+        "n_vars": 13,
+        "seed": 777
+      },
+      "true_class_proportions": [
+        1.0
+      ],
+      "item_probabilities": "np.linspace(0.20, 0.80, 13) independent Bernoulli items",
+      "zero_variance_guard": "Flips row 0 indicator if any column is all-0 or all-1"
+    }
+  },
+  "optimizer_settings": {
+    "framework": "stepmix",
+    "measurement": "bernoulli",
+    "n_init": 5,
+    "max_iter": 500,
+    "abs_tol": 1e-10,
+    "rel_tol": 0.0
+  },
+  "blrt_methodology": {
+    "algorithm": "Paired same-sample H0 parametric BLRT (McLachlan 1987; Nylund, Asparouhov & Muthen 2007; Dziak, Lanza & Tan 2014)",
+    "monte_carlo_p_value_formula": "p = (1 + sum(LR_b* >= LR_obs)) / (B_valid + 1)",
+    "finite_bootstrap_reference": "Davison & Hinkley (1997); Phipson & Smyth (2010)",
+    "sampling_distribution": "Exclusively under fitted H0 (k-1) model",
+    "pairing_invariant": "Fresh H0 (k-1) and H1 (k) multistart EM clones fitted to the identical bootstrap dataset X_b*",
+    "retry_policy": "Single optimization retry with 2x n_init (at least n_init + 5) and 2x max_iter on non-convergence or LR_b* < -1e-6; no silent clamping to zero",
+    "neg_lr_tol": 1e-06,
+    "min_valid_rate": 0.7,
+    "effective_min_valid_formula": "max(min(B, 3), ceil(0.70 * B))",
+    "default_n_iterations_lca": 100,
+    "low_b_warning_threshold": 100
+  },
+  "percentile_ci_methodology": {
+    "method": "percentile",
+    "quantile_method": "linear",
+    "quantile_definition": "Hyndman & Fan Type 7 linear interpolation (NumPy default)",
+    "alpha": 0.05,
+    "confidence_level": 0.95,
+    "formula_low": "np.quantile(theta_star_valid, alpha / 2, method='linear')",
+    "formula_high": "np.quantile(theta_star_valid, 1 - alpha / 2, method='linear')",
+    "z0_column_value": null,
+    "require_converged": true,
+    "min_valid_rate": 0.7,
+    "effective_min_valid_formula": "max(2, ceil(min_valid_rate * n_requested)) (undefined for n_requested < 2)",
+    "undefined_ci_policy": "Return NaN bounds with ci_defined=False, ci_quality='undefined', and UserWarning; never fabricate [0, 0]",
+    "k1_relative_entropy_policy": "Structurally undefined for k=1; omitted from ci_bootstrap and NaN in grid_results",
+    "entropy_relative_entropy_affine_symmetry": {
+      "relation": "R = 1 - E / (N * log(k)) for k > 1",
+      "ci_low_identity": "CI_low(R) = 1 - CI_high(E) / (N * log(k))",
+      "ci_high_identity": "CI_high(R) = 1 - CI_low(E) / (N * log(k))",
+      "joint_replicate_mask": "Evaluated on the identical joint finite converged replicate mask"
+    },
+    "replicate_quality_rules": {
+      "undefined": "n_requested < 2 or n_valid < effective_min_valid or non-finite CI bounds",
+      "low_b_and_selective_failure": "ci_defined=True, is_low_b=True, and valid_rate < 0.90",
+      "low_b_exploratory": "ci_defined=True, is_low_b=True (n_valid < ceil(2/alpha) or (n_requested < max(100, ceil(2/alpha)) and n_valid < max(100, ceil(2/alpha)))), and valid_rate >= 0.90",
+      "caution_selective_failure": "ci_defined=True, is_low_b=False, and (valid_rate < 0.90 or n_valid < max(100, ceil(2/alpha)))",
+      "adequate_replication": "ci_defined=True, n_valid >= max(100, ceil(2/alpha)), and valid_rate >= 0.90"
+    }
+  },
+  "numerical_tolerances": {
+    "schema_version": "v2",
+    "observed_fit_metrics": {
+      "metrics": [
+        "LL",
+        "AIC",
+        "BIC",
+        "CAIC",
+        "SABIC",
+        "entropy",
+        "relative_entropy",
+        "ave_pp_min",
+        "occ_k_min",
+        "min_mm_f",
+        "min_class_perc",
+        "lrt_statistic",
+        "lrt_p_value"
+      ],
+      "rtol": 1e-09,
+      "atol": 1e-09,
+      "notes": "Observed-data EM solutions are deterministic on fixed software stack; 1e-9 allows minor BLAS/platform rounding across clean clones."
+    },
+    "class_weights_and_profiles": {
+      "rtol": 1e-09,
+      "atol": 1e-09,
+      "notes": "Evaluated on fixed seed=42 synthetic k=1..4 solutions."
+    },
+    "blrt_statistics": {
+      "lr_observed": {
+        "rtol": 1e-09,
+        "atol": 1e-09
+      },
+      "blrt_p_value_exact_same_stack": {
+        "rtol": 1e-12,
+        "atol": 1e-12
+      },
+      "replicate_counts": {
+        "exact_integer_match": true
+      }
+    },
+    "percentile_ci_bounds": {
+      "theta_hat": {
+        "rtol": 1e-09,
+        "atol": 1e-09
+      },
+      "ci_low_and_ci_high": {
+        "rtol": 1e-09,
+        "atol": 1e-09
+      },
+      "valid_rate": {
+        "rtol": 1e-12,
+        "atol": 1e-12
+      },
+      "replicate_counts_and_quality_labels": {
+        "exact_match": true
+      }
+    },
+    "entropy_affine_symmetry": {
+      "atol": 1e-12,
+      "notes": "Exact decreasing-affine identity for Type 7 linear quantiles on joint replicate set."
+    },
+    "comparison_rules": [
+      "Never compare runs with different bootstrap counts B as direct numerical equivalents.",
+      "Never compare runs using different RNG streams or seeds as direct numerical equivalents.",
+      "Legacy c2b15e1 comparisons expect INVARIANT observed metrics and EXPECTED_SCIENTIFIC_CORRECTION for BLRT and percentile CI outputs."
+    ]
+  },
+  "benchmarks": {
+    "tier_a_fast_regression": {
+      "dataset_id": "synthetic_true_k3_n150_p13_seed42",
+      "n_observations": 150,
+      "k_grid": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "reference_k": 4,
+      "random_seed": 42,
+      "runs": {
+        "no_bootstrap": {
+          "bootstrap": false,
+          "n_iterations": null,
+          "files": [
+            "synthetic/tier_a_fast_k1_4_no_bootstrap_grid.csv"
+          ]
+        },
+        "B=6": {
+          "bootstrap": true,
+          "n_iterations": 6,
+          "files": [
+            "synthetic/tier_a_fast_k1_4_b6_grid.csv",
+            "synthetic/tier_a_fast_k1_4_b6_blrt.csv",
+            "synthetic/tier_a_fast_k1_4_b6_ci_bootstrap.csv",
+            "synthetic/tier_a_fast_k1_4_b6_selection_rate.csv"
+          ],
+          "summary": {
+            "blrt": {
+              "1->2": {
+                "lr_observed": 162.59880383750874,
+                "blrt_p_value": 0.14285714285714285,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "2->3": {
+                "lr_observed": 70.05810186454346,
+                "blrt_p_value": 0.14285714285714285,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "3->4": {
+                "lr_observed": 18.619030761640488,
+                "blrt_p_value": 1.0,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              }
+            },
+            "ci_bootstrap": {
+              "1": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "2": {
+                "n_requested": 6,
+                "n_valid": 5,
+                "n_failed": 0,
+                "n_non_converged": 1,
+                "valid_rate": 0.8333333333333334,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_and_selective_failure"
+              },
+              "3": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "4": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              }
+            }
+          }
+        },
+        "B=20": {
+          "bootstrap": true,
+          "n_iterations": 20,
+          "files": [
+            "synthetic/tier_a_fast_k1_4_b20_grid.csv",
+            "synthetic/tier_a_fast_k1_4_b20_blrt.csv",
+            "synthetic/tier_a_fast_k1_4_b20_ci_bootstrap.csv",
+            "synthetic/tier_a_fast_k1_4_b20_selection_rate.csv"
+          ],
+          "summary": {
+            "blrt": {
+              "1->2": {
+                "lr_observed": 162.59880383750874,
+                "blrt_p_value": 0.047619047619047616,
+                "n_requested": 20,
+                "n_valid": 20,
+                "n_failed": 0,
+                "n_converged_null": 20,
+                "n_converged_alt": 20,
+                "n_negative_lr": 0
+              },
+              "2->3": {
+                "lr_observed": 70.05810186454346,
+                "blrt_p_value": 0.047619047619047616,
+                "n_requested": 20,
+                "n_valid": 20,
+                "n_failed": 0,
+                "n_converged_null": 20,
+                "n_converged_alt": 20,
+                "n_negative_lr": 0
+              },
+              "3->4": {
+                "lr_observed": 18.619030761640488,
+                "blrt_p_value": 0.9047619047619048,
+                "n_requested": 20,
+                "n_valid": 20,
+                "n_failed": 0,
+                "n_converged_null": 20,
+                "n_converged_alt": 20,
+                "n_negative_lr": 0
+              }
+            },
+            "ci_bootstrap": {
+              "1": {
+                "n_requested": 20,
+                "n_valid": 20,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "2": {
+                "n_requested": 20,
+                "n_valid": 19,
+                "n_failed": 0,
+                "n_non_converged": 1,
+                "valid_rate": 0.95,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "3": {
+                "n_requested": 20,
+                "n_valid": 20,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "4": {
+                "n_requested": 20,
+                "n_valid": 19,
+                "n_failed": 0,
+                "n_non_converged": 1,
+                "valid_rate": 0.95,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tier_b_scientific_validation": {
+      "runs": {
+        "true_k3_B100": {
+          "dataset_id": "synthetic_true_k3_n150_p13_seed42",
+          "n_observations": 150,
+          "k_grid": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "reference_k": 3,
+          "random_seed": 42,
+          "bootstrap": true,
+          "n_iterations": 100,
+          "files": [
+            "synthetic/tier_b_scientific_true_k3_b100_grid.csv",
+            "synthetic/tier_b_scientific_true_k3_b100_blrt.csv",
+            "synthetic/tier_b_scientific_true_k3_b100_ci_bootstrap.csv",
+            "synthetic/tier_b_scientific_true_k3_b100_selection_rate.csv"
+          ],
+          "summary": {
+            "blrt": {
+              "1->2": {
+                "lr_observed": 162.59880383750874,
+                "blrt_p_value": 0.010101010101010102,
+                "n_requested": 100,
+                "n_valid": 98,
+                "n_failed": 2,
+                "n_converged_null": 100,
+                "n_converged_alt": 98,
+                "n_negative_lr": 0
+              },
+              "2->3": {
+                "lr_observed": 70.05810186454346,
+                "blrt_p_value": 0.01,
+                "n_requested": 100,
+                "n_valid": 99,
+                "n_failed": 1,
+                "n_converged_null": 99,
+                "n_converged_alt": 100,
+                "n_negative_lr": 0
+              },
+              "3->4": {
+                "lr_observed": 18.619030761640488,
+                "blrt_p_value": 0.9306930693069307,
+                "n_requested": 100,
+                "n_valid": 100,
+                "n_failed": 0,
+                "n_converged_null": 100,
+                "n_converged_alt": 100,
+                "n_negative_lr": 0
+              }
+            },
+            "ci_bootstrap": {
+              "1": {
+                "n_requested": 100,
+                "n_valid": 100,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "adequate_replication"
+              },
+              "2": {
+                "n_requested": 100,
+                "n_valid": 97,
+                "n_failed": 0,
+                "n_non_converged": 3,
+                "valid_rate": 0.97,
+                "ci_defined_all": true,
+                "ci_quality": "caution_selective_failure"
+              },
+              "3": {
+                "n_requested": 100,
+                "n_valid": 100,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "adequate_replication"
+              },
+              "4": {
+                "n_requested": 100,
+                "n_valid": 98,
+                "n_failed": 0,
+                "n_non_converged": 2,
+                "valid_rate": 0.98,
+                "ci_defined_all": true,
+                "ci_quality": "caution_selective_failure"
+              }
+            }
+          }
+        },
+        "true_k1_null_B100": {
+          "dataset_id": "synthetic_true_k1_null_n150_p13_seed777",
+          "n_observations": 150,
+          "k_grid": [
+            1,
+            2
+          ],
+          "reference_k": 2,
+          "random_seed": 42,
+          "bootstrap": true,
+          "n_iterations": 100,
+          "files": [
+            "synthetic/tier_b_scientific_true_k1_null_b100_grid.csv",
+            "synthetic/tier_b_scientific_true_k1_null_b100_blrt.csv",
+            "synthetic/tier_b_scientific_true_k1_null_b100_ci_bootstrap.csv"
+          ],
+          "summary": {
+            "blrt": {
+              "1->2": {
+                "lr_observed": 20.451351176055596,
+                "blrt_p_value": 0.92,
+                "n_requested": 100,
+                "n_valid": 99,
+                "n_failed": 1,
+                "n_converged_null": 100,
+                "n_converged_alt": 99,
+                "n_negative_lr": 0
+              }
+            },
+            "ci_bootstrap": {
+              "1": {
+                "n_requested": 100,
+                "n_valid": 100,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "adequate_replication"
+              },
+              "2": {
+                "n_requested": 100,
+                "n_valid": 96,
+                "n_failed": 0,
+                "n_non_converged": 4,
+                "valid_rate": 0.96,
+                "ci_defined_all": true,
+                "ci_quality": "caution_selective_failure"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tier_c_historical_invariance": {
+      "dataset_id": "synthetic_true_k3_n150_p13_seed42",
+      "n_observations": 150,
+      "reference_k": 4,
+      "random_seed": 42,
+      "runs": {
+        "k1_15_no_bootstrap": {
+          "k_grid": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "bootstrap": false,
+          "n_iterations": null,
+          "files": [
+            "synthetic/tier_c_historical_k1_15_no_bootstrap_grid.csv",
+            "synthetic/tier_c_class_profiles_k1_4.json"
+          ]
+        },
+        "k1_10_B6": {
+          "k_grid": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "bootstrap": true,
+          "n_iterations": 6,
+          "files": [
+            "synthetic/tier_c_historical_k1_10_b6_grid.csv",
+            "synthetic/tier_c_historical_k1_10_b6_blrt.csv",
+            "synthetic/tier_c_historical_k1_10_b6_ci_bootstrap.csv"
+          ],
+          "summary": {
+            "blrt": {
+              "1->2": {
+                "lr_observed": 162.59880383750874,
+                "blrt_p_value": 0.14285714285714285,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "2->3": {
+                "lr_observed": 70.05810186454346,
+                "blrt_p_value": 0.14285714285714285,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "3->4": {
+                "lr_observed": 18.619030761640488,
+                "blrt_p_value": 1.0,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "4->5": {
+                "lr_observed": 27.173557110854063,
+                "blrt_p_value": 0.42857142857142855,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "5->6": {
+                "lr_observed": 16.957545146514576,
+                "blrt_p_value": 1.0,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "6->7": {
+                "lr_observed": 20.469854771034534,
+                "blrt_p_value": 0.5714285714285714,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "7->8": {
+                "lr_observed": 21.370476841327445,
+                "blrt_p_value": 0.5714285714285714,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "8->9": {
+                "lr_observed": 12.500106436236592,
+                "blrt_p_value": 0.8571428571428571,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              },
+              "9->10": {
+                "lr_observed": 13.891915144147333,
+                "blrt_p_value": 0.7142857142857143,
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_converged_null": 6,
+                "n_converged_alt": 6,
+                "n_negative_lr": 0
+              }
+            },
+            "ci_bootstrap": {
+              "1": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "2": {
+                "n_requested": 6,
+                "n_valid": 5,
+                "n_failed": 0,
+                "n_non_converged": 1,
+                "valid_rate": 0.8333333333333334,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_and_selective_failure"
+              },
+              "3": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "4": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "5": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "6": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "7": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "8": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "9": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              },
+              "10": {
+                "n_requested": 6,
+                "n_valid": 6,
+                "n_failed": 0,
+                "n_non_converged": 0,
+                "valid_rate": 1.0,
+                "ci_defined_all": true,
+                "ci_quality": "low_b_exploratory"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "legacy_reconciliation_summary": {
+    "reference_commit": "c2b15e1",
+    "INVARIANT": 526,
+    "EXPECTED_SCIENTIFIC_CORRECTION": 56,
+    "UNINTENDED_REGRESSION": 0,
+    "scope": "Synthetic-only comparisons (k=1..4 no-bootstrap & B=6, k=1..15 no-bootstrap, k=1..10 B=6 observed & BLRT, k=1..4 class weights & item profiles)"
+  },
+  "privacy_and_hygiene": {
+    "tracked_scope": "synthetic_only_and_metadata",
+    "clinical_fixtures_excluded": true,
+    "automated_guard_note": "The fixture directory validation guard enforces an allowlist of extensions and rejects known sensitive schema fields, but is NOT a complete guarantee of de-identification; manual privacy review remains mandatory."
+  },
+  "reproduction_instructions": {
+    "fast_ci_suite": ".venv/bin/python -m pytest tests/lca/test_lca_scientific_baseline_v2.py -v",
+    "full_inferential_tier_b_verification": ".venv/bin/python scripts/lca/generate_scientific_baseline_v2.py --verify --include-tier-b",
+    "regenerate_to_temp_dir": ".venv/bin/python scripts/lca/generate_scientific_baseline_v2.py --output-dir /tmp/rapid_lca_v2_repro",
+    "clean_clone_requirements": "Requires only repository source and Python dependencies; does not require artifacts/ or any private clinical Feather file."
+  },
+  "fixture_files": [
+    {
+      "path": "README.md",
+      "sha256": "629202143f8132aff639a8cbe9cd034cdda008b3520aede0985f449446b0a573",
+      "bytes": 4774,
+      "dataset_type": "metadata_and_spec",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "legacy_reconciliation_c2b15e1_to_v2.csv",
+      "sha256": "9faceb74365534c6b92dcf1423ec9defb5f4b784d28a1ac74ad27d4a00e33e13",
+      "bytes": 82551,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "methodology_spec.json",
+      "sha256": "dbacbf46f5e89bf232e043fe002ee54264fbdf1b1ad1e7242c9fb1dc7e0d2290",
+      "bytes": 3635,
+      "dataset_type": "metadata_and_spec",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b20_blrt.csv",
+      "sha256": "3f93b947ed8ac5f9320916cd330745562f7ad085bff92eea4f02131e1d1a47e9",
+      "bytes": 371,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b20_ci_bootstrap.csv",
+      "sha256": "540559c57b718e5f1f48e77458f103b9dc1a5ebe2878d55290785db4ad2dae08",
+      "bytes": 3210,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b20_grid.csv",
+      "sha256": "3d11c2185bbbb6e76b4ee70b2b90e14b48d8a96d3d0697e92b15b0cac5ce2126",
+      "bytes": 1246,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b20_selection_rate.csv",
+      "sha256": "d6b03b290b21a2952d1e2e7808d6ae9e37faf60a218a854488ee0b177207591a",
+      "bytes": 188,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b6_blrt.csv",
+      "sha256": "da33248b35e4375f8f96f6b1c005dfcde92e1e124d7811e113edce1394c296d6",
+      "bytes": 339,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b6_ci_bootstrap.csv",
+      "sha256": "68873d8f81e64cb501597c4e101e3d93ed7b8dc1c7a86b2c845a045fe92837a6",
+      "bytes": 3280,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b6_grid.csv",
+      "sha256": "c252fb6f1e96a4ae2894007296857a2a37d027adf5653bb4798a9e1f3c274cad",
+      "bytes": 1242,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_b6_selection_rate.csv",
+      "sha256": "bd40865490accea48c91425e8b64cffb0c8567442a6466231abfd6c6c7add325",
+      "bytes": 251,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_a_fast_k1_4_no_bootstrap_grid.csv",
+      "sha256": "f90e83391be5b0094227a4ce24b9f3fdf9bf01f03d63cef294517aa1f5629826",
+      "bytes": 1157,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k1_null_b100_blrt.csv",
+      "sha256": "745519f534c6740260b8d567bef43a2a569881edfec05d76142ddd0098e248e7",
+      "bytes": 220,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k1_null_b100_ci_bootstrap.csv",
+      "sha256": "1ffb2bef7bafe1e90928150da2ba15432d93ad0bb0926ee783361d8af600b4c5",
+      "bytes": 1714,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k1_null_b100_grid.csv",
+      "sha256": "b833593ae6bc1b6d279dda047d6cb0981a68411f33d888fab2e58bf09923503a",
+      "bytes": 651,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k3_b100_blrt.csv",
+      "sha256": "73b9801f77fb60a8a5dc71b746ef7658c517d7b44b0c80eee1d2099563bed334",
+      "bytes": 368,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k3_b100_ci_bootstrap.csv",
+      "sha256": "ab5c9f00f268fed839e8136db119dde3d5f54596bb28beca91ad4bcc024e5466",
+      "bytes": 3403,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k3_b100_grid.csv",
+      "sha256": "e2803f520b2150536152512bb9faa229831b97c23708b185b762162c5bb3693c",
+      "bytes": 1230,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_b_scientific_true_k3_b100_selection_rate.csv",
+      "sha256": "66c4a503c6287517ae932c0cc76b1813cd6716c5c552313d9470251c22a97117",
+      "bytes": 188,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_c_class_profiles_k1_4.json",
+      "sha256": "01c3b8c87f98c67a5efd9cd185b51a99cd0aef987e47886ebd3cc6f42a0cef91",
+      "bytes": 4365,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_c_historical_k1_10_b6_blrt.csv",
+      "sha256": "8370400c7b6849689cfc4c4c76a977cb86f9deccfb268e938d55a0c1f7f3093b",
+      "bytes": 710,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_c_historical_k1_10_b6_ci_bootstrap.csv",
+      "sha256": "50e6b1dc983b282b5786d157aa84fa81bc9b51f1872da7d3b719830f335d9191",
+      "bytes": 7907,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_c_historical_k1_10_b6_grid.csv",
+      "sha256": "1998fdfffb392a57bbff3846c43802e42359a5078d04348372680352b401193c",
+      "bytes": 2960,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "synthetic/tier_c_historical_k1_15_no_bootstrap_grid.csv",
+      "sha256": "dfdce71f7452844188a2aa6a6f42de8a2c05a813ac7719bfa86682b5fa44daf4",
+      "bytes": 4074,
+      "dataset_type": "synthetic_only",
+      "contains_clinical_data": false
+    },
+    {
+      "path": "tolerances.json",
+      "sha256": "4672f60942d09ecbf36a9cd69f4693b27b976eca00a29e07c3cecf50e017080f",
+      "bytes": 1734,
+      "dataset_type": "metadata_and_spec",
+      "contains_clinical_data": false
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+n_clusters,k_null,lr_observed,blrt_p_value,n_bootstraps,n_requested,n_valid,n_failed,n_converged_null,n_converged_alt,n_negative_lr,conv_rate_null,conv_rate_alt
+2,1,162.59880383750874,0.14285714285714285,6,6,6,0,6,6,0,1.0,1.0
+3,2,70.05810186454346,0.14285714285714285,6,6,6,0,6,6,0,1.0,1.0
+4,3,18.619030761640488,1.0,6,6,6,0,6,6,0,1.0,1.0

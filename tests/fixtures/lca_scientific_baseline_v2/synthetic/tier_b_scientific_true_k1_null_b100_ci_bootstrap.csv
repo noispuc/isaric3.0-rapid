@@ -1,0 +1,12 @@
+metric,theta_hat,z0,ci_low,ci_high,ci_method,alpha,quantile_method,n_requested,n_succeeded,n_failed,n_non_converged,n_non_finite,n_valid,valid_rate,ci_defined,ci_quality,n_clusters
+BIC,2489.5635054126487,,2422.1445534423065,2535.09515859013,percentile,0.05,linear,100,100,0,0,0,100,1.0,True,adequate_replication,1
+AIC,2450.4252465893974,,2383.006294619055,2495.9568997668785,percentile,0.05,linear,100,100,0,0,0,100,1.0,True,adequate_replication,1
+SABIC,2513.559252389127,,2446.1403004187846,2559.090905566608,percentile,0.05,linear,100,100,0,0,0,100,1.0,True,adequate_replication,1
+CAIC,2502.5635054126487,,2435.1445534423065,2548.09515859013,percentile,0.05,linear,100,100,0,0,0,100,1.0,True,adequate_replication,1
+entropy,1.498801083243961e-13,,1.498801083243961e-13,1.498801083243961e-13,percentile,0.05,linear,100,100,0,0,0,100,1.0,True,adequate_replication,1
+BIC,2539.2610483539406,,2455.713916182069,2560.655754163839,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2
+AIC,2457.973895413342,,2374.4267632414703,2479.36860122324,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2
+SABIC,2589.0983689973955,,2505.551236825524,2610.493074807294,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2
+CAIC,2566.2610483539406,,2482.713916182069,2587.655754163839,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2
+entropy,29.83871290328888,,8.412696723324864,53.61573248168872,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2
+relative_entropy,0.7130122457861041,,0.48432565756692253,0.9190869610450426,percentile,0.05,linear,100,100,0,4,0,96,0.96,True,caution_selective_failure,2

@@ -1,0 +1,63 @@
+{
+  "spec_version": "v2",
+  "algorithm_source_commit": "31a75c8",
+  "optimizer_settings": {
+    "framework": "stepmix",
+    "measurement": "bernoulli",
+    "n_init": 5,
+    "max_iter": 500,
+    "abs_tol": 1e-10,
+    "rel_tol": 0.0
+  },
+  "rng_isolation": {
+    "mechanism": "NumPy SeedSequence per-k and per-replicate stream isolation",
+    "sampling_immutability": "Deep-copied StepMix estimator with recursively re-seeded internal _mm/_sm RandomState objects; fitted_estimator is never mutated",
+    "refit_seeding": "Independent 31-bit integer seed derived per replicate via SeedSequence.spawn()"
+  },
+  "blrt_methodology": {
+    "algorithm": "Paired same-sample H0 parametric BLRT (McLachlan 1987; Nylund, Asparouhov & Muthen 2007; Dziak, Lanza & Tan 2014)",
+    "monte_carlo_p_value_formula": "p = (1 + sum(LR_b* >= LR_obs)) / (B_valid + 1)",
+    "finite_bootstrap_reference": "Davison & Hinkley (1997); Phipson & Smyth (2010)",
+    "sampling_distribution": "Exclusively under fitted H0 (k-1) model",
+    "pairing_invariant": "Fresh H0 (k-1) and H1 (k) multistart EM clones fitted to the identical bootstrap dataset X_b*",
+    "retry_policy": "Single optimization retry with 2x n_init (at least n_init + 5) and 2x max_iter on non-convergence or LR_b* < -1e-6; no silent clamping to zero",
+    "neg_lr_tol": 1e-06,
+    "min_valid_rate": 0.7,
+    "effective_min_valid_formula": "max(min(B, 3), ceil(0.70 * B))",
+    "default_n_iterations_lca": 100,
+    "low_b_warning_threshold": 100
+  },
+  "percentile_ci_methodology": {
+    "method": "percentile",
+    "quantile_method": "linear",
+    "quantile_definition": "Hyndman & Fan Type 7 linear interpolation (NumPy default)",
+    "alpha": 0.05,
+    "confidence_level": 0.95,
+    "formula_low": "np.quantile(theta_star_valid, alpha / 2, method='linear')",
+    "formula_high": "np.quantile(theta_star_valid, 1 - alpha / 2, method='linear')",
+    "z0_column_value": null,
+    "require_converged": true,
+    "min_valid_rate": 0.7,
+    "effective_min_valid_formula": "max(2, ceil(min_valid_rate * n_requested)) (undefined for n_requested < 2)",
+    "undefined_ci_policy": "Return NaN bounds with ci_defined=False, ci_quality='undefined', and UserWarning; never fabricate [0, 0]",
+    "k1_relative_entropy_policy": "Structurally undefined for k=1; omitted from ci_bootstrap and NaN in grid_results",
+    "entropy_relative_entropy_affine_symmetry": {
+      "relation": "R = 1 - E / (N * log(k)) for k > 1",
+      "ci_low_identity": "CI_low(R) = 1 - CI_high(E) / (N * log(k))",
+      "ci_high_identity": "CI_high(R) = 1 - CI_low(E) / (N * log(k))",
+      "joint_replicate_mask": "Evaluated on the identical joint finite converged replicate mask"
+    },
+    "replicate_quality_rules": {
+      "undefined": "n_requested < 2 or n_valid < effective_min_valid or non-finite CI bounds",
+      "low_b_and_selective_failure": "ci_defined=True, is_low_b=True, and valid_rate < 0.90",
+      "low_b_exploratory": "ci_defined=True, is_low_b=True (n_valid < ceil(2/alpha) or (n_requested < max(100, ceil(2/alpha)) and n_valid < max(100, ceil(2/alpha)))), and valid_rate >= 0.90",
+      "caution_selective_failure": "ci_defined=True, is_low_b=False, and (valid_rate < 0.90 or n_valid < max(100, ceil(2/alpha)))",
+      "adequate_replication": "ci_defined=True, n_valid >= max(100, ceil(2/alpha)), and valid_rate >= 0.90"
+    }
+  },
+  "selection_and_decision_semantics": {
+    "automatic_k_selection": false,
+    "reference_k_policy": "Retained as user-specified n_clusters (or grid max if omitted)",
+    "decide_api": "Explicit human decision recorded via RAPID.decide(selected=..., k=..., reason=...)"
+  }
+}

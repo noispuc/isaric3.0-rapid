@@ -1,0 +1,583 @@
+dataset,section,n_clusters,metric,field,legacy_c2b15e1,v2_31a75c8,delta,category,note
+synthetic_k1_4_no_bootstrap,observed_grid,1,LL,value,-1074.9782154089055,-1074.9782154089055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,AIC,value,2175.9564308178115,2175.9564308178115,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,BIC,value,2215.094689641063,2215.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,CAIC,value,2228.094689641063,2228.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,SABIC,value,2239.090436617541,2239.090436617541,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,entropy,value,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,relative_entropy,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_4_no_bootstrap,observed_grid,1,ave_pp_min,value,1.0,1.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,occ_k_min,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_4_no_bootstrap,observed_grid,1,min_mm_f,value,0.1266666666666666,0.1266666666666666,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,min_class_perc,value,99.9999999999999,99.9999999999999,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,n_par,value,13,13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,dof,value,8166,8166,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_4_no_bootstrap,observed_grid,1,lrt_statistic,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_4_no_bootstrap,observed_grid,1,lrt_dof_diff,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_4_no_bootstrap,observed_grid,1,lrt_p_value,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_4_no_bootstrap,observed_grid,2,LL,value,-993.6788134901514,-993.6788134901514,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,AIC,value,2041.3576269803027,2041.3576269803027,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,BIC,value,2122.644779920902,2122.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,CAIC,value,2149.644779920902,2149.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,SABIC,value,2172.4821005643566,2172.4821005643566,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,entropy,value,23.382242125516193,23.382242125516193,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,relative_entropy,value,0.7751103682710185,0.7751103682710185,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,ave_pp_min,value,0.9402670488472936,0.9402670488472936,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,occ_k_min,value,14.721325868415253,14.721325868415253,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,min_mm_f,value,0.2405049830035877,0.2405049830035877,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,min_class_perc,value,47.56249331057648,47.56249331057648,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,n_par,value,27,27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,dof,value,8165,8165,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,lrt_statistic,value,162.59880383750874,162.59880383750874,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,2,lrt_p_value,value,2.1289186857610498e-27,2.1289186857610498e-27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,LL,value,-958.6497625578796,-958.6497625578796,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,AIC,value,1999.2995251157593,1999.2995251157593,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,BIC,value,2122.735572173706,2122.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,CAIC,value,2163.735572173706,2163.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,SABIC,value,2198.4144664841374,2198.4144664841374,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,entropy,value,27.211433358632885,27.211433358632885,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,relative_entropy,value,0.8348739062948686,0.8348739062948686,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,ave_pp_min,value,0.9279990679988578,0.9279990679988578,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,occ_k_min,value,12.575455744469282,12.575455744469282,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,min_mm_f,value,0.3286891057236643,0.3286891057236643,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,min_class_perc,value,11.824988248591817,11.824988248591817,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,n_par,value,41,41,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,dof,value,8164,8164,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,lrt_statistic,value,70.05810186454346,70.05810186454346,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,3,lrt_p_value,value,1.8838829409048684e-09,1.8838829409048684e-09,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,LL,value,-949.3402471770594,-949.3402471770594,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,AIC,value,2008.6804943541188,2008.6804943541188,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,BIC,value,2174.265435529413,2174.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,CAIC,value,2229.265435529413,2229.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,SABIC,value,2275.785903506821,2275.785903506821,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,entropy,value,40.65366172708484,40.65366172708484,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,relative_entropy,value,0.8044972127745241,0.8044972127745241,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,ave_pp_min,value,0.854072022200083,0.854072022200083,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,occ_k_min,value,11.81633971360806,11.81633971360806,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,min_mm_f,value,0.3441074596852924,0.3441074596852924,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,min_class_perc,value,11.554080560445383,11.554080560445383,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,n_par,value,55,55,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,dof,value,8163,8163,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,lrt_statistic,value,18.619030761640488,18.619030761640488,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,observed_grid,4,lrt_p_value,value,0.1800229561988888,0.1800229561988888,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,LL,value,-1074.9782154089055,-1074.9782154089055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,AIC,value,2175.9564308178115,2175.9564308178115,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,BIC,value,2215.094689641063,2215.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,CAIC,value,2228.094689641063,2228.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,SABIC,value,2239.090436617541,2239.090436617541,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,entropy,value,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,relative_entropy,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_15_no_bootstrap,observed_grid,1,ave_pp_min,value,1.0,1.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,occ_k_min,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_15_no_bootstrap,observed_grid,1,min_mm_f,value,0.1266666666666666,0.1266666666666666,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,min_class_perc,value,99.9999999999999,99.9999999999999,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,n_par,value,13,13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,dof,value,8166,8166,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,1,lrt_statistic,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_15_no_bootstrap,observed_grid,1,lrt_dof_diff,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_15_no_bootstrap,observed_grid,1,lrt_p_value,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_15_no_bootstrap,observed_grid,2,LL,value,-993.6788134901514,-993.6788134901514,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,AIC,value,2041.3576269803027,2041.3576269803027,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,BIC,value,2122.644779920902,2122.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,CAIC,value,2149.644779920902,2149.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,SABIC,value,2172.4821005643566,2172.4821005643566,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,entropy,value,23.382242125516193,23.382242125516193,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,relative_entropy,value,0.7751103682710185,0.7751103682710185,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,ave_pp_min,value,0.9402670488472936,0.9402670488472936,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,occ_k_min,value,14.721325868415253,14.721325868415253,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,min_mm_f,value,0.2405049830035877,0.2405049830035877,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,min_class_perc,value,47.56249331057648,47.56249331057648,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,n_par,value,27,27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,dof,value,8165,8165,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,lrt_statistic,value,162.59880383750874,162.59880383750874,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,2,lrt_p_value,value,2.1289186857610498e-27,2.1289186857610498e-27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,LL,value,-958.6497625578796,-958.6497625578796,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,AIC,value,1999.2995251157593,1999.2995251157593,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,BIC,value,2122.735572173706,2122.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,CAIC,value,2163.735572173706,2163.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,SABIC,value,2198.4144664841374,2198.4144664841374,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,entropy,value,27.211433358632885,27.211433358632885,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,relative_entropy,value,0.8348739062948686,0.8348739062948686,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,ave_pp_min,value,0.9279990679988578,0.9279990679988578,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,occ_k_min,value,12.575455744469282,12.575455744469282,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,min_mm_f,value,0.3286891057236643,0.3286891057236643,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,min_class_perc,value,11.824988248591817,11.824988248591817,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,n_par,value,41,41,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,dof,value,8164,8164,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,lrt_statistic,value,70.05810186454346,70.05810186454346,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,3,lrt_p_value,value,1.8838829409048684e-09,1.8838829409048684e-09,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,LL,value,-949.3402471770594,-949.3402471770594,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,AIC,value,2008.6804943541188,2008.6804943541188,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,BIC,value,2174.265435529413,2174.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,CAIC,value,2229.265435529413,2229.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,SABIC,value,2275.785903506821,2275.785903506821,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,entropy,value,40.65366172708484,40.65366172708484,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,relative_entropy,value,0.8044972127745241,0.8044972127745241,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,ave_pp_min,value,0.854072022200083,0.854072022200083,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,occ_k_min,value,11.81633971360806,11.81633971360806,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,min_mm_f,value,0.3441074596852924,0.3441074596852924,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,min_class_perc,value,11.554080560445383,11.554080560445383,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,n_par,value,55,55,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,dof,value,8163,8163,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,lrt_statistic,value,18.619030761640488,18.619030761640488,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,4,lrt_p_value,value,0.1800229561988888,0.1800229561988888,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,LL,value,-935.7534686216324,-935.7534686216324,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,AIC,value,2009.5069372432647,2009.5069372432647,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,BIC,value,2217.240772535906,2217.240772535906,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,CAIC,value,2286.240772535906,2286.240772535906,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,SABIC,value,2344.6028141802913,2344.6028141802913,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,entropy,value,36.77400974723129,36.77400974723129,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,relative_entropy,value,0.8476734870680634,0.8476734870680634,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,ave_pp_min,value,0.8598327703736425,0.8598327703736425,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,occ_k_min,value,14.943570227805756,14.943570227805756,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,min_mm_f,value,0.5306958926168682,0.5306958926168682,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,min_class_perc,value,8.237303656835055,8.237303656835055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,n_par,value,69,69,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,dof,value,8162,8162,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,lrt_statistic,value,27.173557110854063,27.173557110854063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,5,lrt_p_value,value,0.0182771416016347,0.0182771416016347,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,LL,value,-927.2746960483752,-927.2746960483752,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,AIC,value,2020.54939209675,2020.54939209675,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,BIC,value,2270.4321215067393,2270.4321215067393,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,CAIC,value,2353.4321215067393,2353.4321215067393,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,SABIC,value,2423.6357368181007,2423.6357368181007,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,entropy,value,52.288138935872794,52.288138935872794,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,relative_entropy,value,0.8054495601153424,0.8054495601153424,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,ave_pp_min,value,0.7351875946820372,0.7351875946820372,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,occ_k_min,value,13.941952332505338,13.941952332505338,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,min_mm_f,value,0.5235521206770002,0.5235521206770002,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,min_class_perc,value,7.897982961910334,7.897982961910334,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,n_par,value,83,83,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,dof,value,8161,8161,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,lrt_statistic,value,16.957545146514576,16.957545146514576,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,6,lrt_p_value,value,0.2584473551173779,0.2584473551173779,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,LL,value,-917.0397686628578,-917.0397686628578,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,AIC,value,2028.0795373257156,2028.0795373257156,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,BIC,value,2320.1111608530523,2320.1111608530523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,CAIC,value,2417.1111608530523,2417.1111608530523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,SABIC,value,2499.1563498313903,2499.1563498313903,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,entropy,value,46.57655248770271,46.57655248770271,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,relative_entropy,value,0.8404292458884792,0.8404292458884792,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,ave_pp_min,value,0.8036985634658246,0.8036985634658246,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,occ_k_min,value,9.528831106404846,9.528831106404846,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,min_mm_f,value,0.6603844723344907,0.6603844723344907,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,min_class_perc,value,6.749573311381398,6.749573311381398,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,n_par,value,97,97,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,dof,value,8160,8160,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,lrt_statistic,value,20.469854771034537,20.469854771034537,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,7,lrt_p_value,value,0.1160102141530032,0.1160102141530032,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,LL,value,-906.354530242194,-906.354530242194,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,AIC,value,2034.709060484388,2034.709060484388,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,BIC,value,2368.889578129073,2368.889578129073,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,CAIC,value,2479.889578129073,2479.889578129073,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,SABIC,value,2573.7763407743873,2573.7763407743873,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,entropy,value,45.873842691252065,45.873842691252065,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,relative_entropy,value,0.8529289658729116,0.8529289658729116,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,ave_pp_min,value,0.8462646433021475,0.8462646433021475,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,occ_k_min,value,11.754613205804878,11.754613205804878,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,min_mm_f,value,0.5881333208960187,0.5881333208960187,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,min_class_perc,value,5.5911372550931056,5.5911372550931056,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,n_par,value,111,111,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,dof,value,8159,8159,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,lrt_statistic,value,21.370476841327445,21.370476841327445,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,8,lrt_p_value,value,0.0925084820940395,0.0925084820940395,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,LL,value,-900.1044770240758,-900.1044770240758,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,AIC,value,2050.2089540481516,2050.2089540481516,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,BIC,value,2426.5383658101837,2426.5383658101837,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,CAIC,value,2551.5383658101837,2551.5383658101837,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,SABIC,value,2657.2667021224747,2657.2667021224747,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,entropy,value,48.17661576014904,48.17661576014904,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,relative_entropy,value,0.8538258484299455,0.8538258484299455,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,ave_pp_min,value,0.8043704279168085,0.8043704279168085,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,occ_k_min,value,13.919536079700883,13.919536079700883,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,min_mm_f,value,0.6990850294251792,0.6990850294251792,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,min_class_perc,value,5.431211077662268,5.431211077662268,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,n_par,value,125,125,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,dof,value,8158,8158,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,lrt_statistic,value,12.500106436236592,12.500106436236592,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,9,lrt_p_value,value,0.566206686203002,0.566206686203002,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,LL,value,-893.1585194520021,-893.1585194520021,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,AIC,value,2064.317038904004,2064.317038904004,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,BIC,value,2482.795344783384,2482.795344783384,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,CAIC,value,2621.795344783384,2621.795344783384,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,SABIC,value,2739.3652547626516,2739.3652547626516,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,entropy,value,39.57694613491832,39.57694613491832,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,relative_entropy,value,0.8854130045534849,0.8854130045534849,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,ave_pp_min,value,0.8061748827228806,0.8061748827228806,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,occ_k_min,value,16.320890113855487,16.320890113855487,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,min_mm_f,value,0.706269972871628,0.706269972871628,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,min_class_perc,value,3.2283462380680734,3.2283462380680734,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,n_par,value,139,139,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,dof,value,8157,8157,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,lrt_statistic,value,13.891915144147331,13.891915144147331,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,10,lrt_p_value,value,0.4577942073239713,0.4577942073239713,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,LL,value,-881.5705079147126,-881.5705079147126,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,AIC,value,2069.141015829425,2069.141015829425,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,BIC,value,2529.7682158261523,2529.7682158261523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,CAIC,value,2682.7682158261523,2682.7682158261523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,SABIC,value,2812.1796994723973,2812.1796994723973,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,entropy,value,46.35762982027384,46.35762982027384,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,relative_entropy,value,0.8711157785019417,0.8711157785019417,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,ave_pp_min,value,0.7399378393875439,0.7399378393875439,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,occ_k_min,value,13.405973273327168,13.405973273327168,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,min_mm_f,value,0.7459037046248412,0.7459037046248412,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,min_class_perc,value,3.2933313995320663,3.2933313995320663,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,n_par,value,153,153,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,dof,value,8156,8156,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,lrt_statistic,value,23.176023074579007,23.176023074579007,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,11,lrt_p_value,value,0.0574651008434406,0.0574651008434406,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,LL,value,-880.0319268800789,-880.0319268800789,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,AIC,value,2094.063853760158,2094.063853760158,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,BIC,value,2596.8399478742326,2596.8399478742326,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,CAIC,value,2763.8399478742326,2763.8399478742326,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,SABIC,value,2905.093005187454,2905.093005187454,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,entropy,value,39.202319210566685,39.202319210566685,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,relative_entropy,value,0.8948255079282724,0.8948255079282724,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,ave_pp_min,value,0.8044265713963371,0.8044265713963371,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,occ_k_min,value,24.405577655775055,24.405577655775055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,min_mm_f,value,0.5804804069622751,0.5804804069622751,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,min_class_perc,value,2.3960983713034723,2.3960983713034723,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,n_par,value,167,167,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,dof,value,8155,8155,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,lrt_statistic,value,3.077162069267388,3.077162069267388,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,12,lrt_p_value,value,0.9989297197992058,0.9989297197992058,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,LL,value,-870.2110283242025,-870.2110283242025,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,AIC,value,2102.422056648405,2102.422056648405,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,BIC,value,2647.347044879827,2647.347044879827,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,CAIC,value,2828.347044879827,2828.347044879827,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,SABIC,value,2981.4416758600255,2981.4416758600255,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,entropy,value,44.16689946050482,44.16689946050482,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,relative_entropy,value,0.8852039727229659,0.8852039727229659,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,ave_pp_min,value,0.7545193592289767,0.7545193592289767,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,occ_k_min,value,17.068096552505576,17.068096552505576,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,min_mm_f,value,0.6675367799751687,0.6675367799751687,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,min_class_perc,value,3.814619899212298,3.814619899212298,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,n_par,value,181,181,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,dof,value,8154,8154,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,lrt_statistic,value,19.64179711175279,19.64179711175279,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,13,lrt_p_value,value,0.14184525383686,0.14184525383686,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,LL,value,-864.4709879176224,-864.4709879176224,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,AIC,value,2118.941975835245,2118.941975835245,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,BIC,value,2706.015858184014,2706.015858184014,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,CAIC,value,2901.015858184014,2901.015858184014,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,SABIC,value,3065.9520628311893,3065.9520628311893,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,entropy,value,36.66910257502299,36.66910257502299,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,relative_entropy,value,0.907368179883714,0.907368179883714,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,ave_pp_min,value,0.8203668473002605,0.8203668473002605,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,occ_k_min,value,16.660425315110274,16.660425315110274,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,min_mm_f,value,0.7462377917964295,0.7462377917964295,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,min_class_perc,value,2.0,2.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,n_par,value,195,195,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,dof,value,8153,8153,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,lrt_statistic,value,11.480080813160155,11.480080813160155,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,14,lrt_p_value,value,0.6479783210017294,0.6479783210017294,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,LL,value,-852.297176419125,-852.297176419125,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,AIC,value,2122.59435283825,2122.59435283825,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,BIC,value,2751.8171293043674,2751.8171293043674,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,CAIC,value,2960.8171293043674,2960.8171293043674,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,SABIC,value,3137.594907618519,3137.594907618519,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,entropy,value,35.24333446589043,35.24333446589043,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,relative_entropy,value,0.9132381065128312,0.9132381065128312,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,ave_pp_min,value,0.7866078966400797,0.7866078966400797,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,occ_k_min,value,13.569807156120277,13.569807156120277,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,min_mm_f,value,0.999999999999999,0.999999999999999,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,min_class_perc,value,1.329386410058475,1.329386410058475,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,n_par,value,209,209,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,dof,value,8152,8152,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,lrt_statistic,value,24.347622996994915,24.347622996994915,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_15_no_bootstrap,observed_grid,15,lrt_p_value,value,0.0415812263181549,0.0415812263181549,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,LL,value,-1074.9782154089055,-1074.9782154089055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,AIC,value,2175.9564308178115,2175.9564308178115,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,BIC,value,2215.094689641063,2215.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,CAIC,value,2228.094689641063,2228.094689641063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,SABIC,value,2239.090436617541,2239.090436617541,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,entropy,value,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,relative_entropy,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_10_b6_observed,observed_grid,1,ave_pp_min,value,1.0,1.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,occ_k_min,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_10_b6_observed,observed_grid,1,min_mm_f,value,0.1266666666666666,0.1266666666666666,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,min_class_perc,value,99.9999999999999,99.9999999999999,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,n_par,value,13,13,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,dof,value,8166,8166,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,1,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,1,lrt_statistic,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_10_b6_observed,observed_grid,1,lrt_dof_diff,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_10_b6_observed,observed_grid,1,lrt_p_value,value,,,0.0,INVARIANT,Both NaN/undefined (exact)
+synthetic_k1_10_b6_observed,observed_grid,2,LL,value,-993.6788134901514,-993.6788134901514,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,AIC,value,2041.3576269803027,2041.3576269803027,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,BIC,value,2122.644779920902,2122.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,CAIC,value,2149.644779920902,2149.644779920902,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,SABIC,value,2172.4821005643566,2172.4821005643566,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,entropy,value,23.382242125516193,23.382242125516193,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,relative_entropy,value,0.7751103682710185,0.7751103682710185,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,ave_pp_min,value,0.9402670488472936,0.9402670488472936,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,occ_k_min,value,14.721325868415253,14.721325868415253,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,min_mm_f,value,0.2405049830035877,0.2405049830035877,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,min_class_perc,value,47.56249331057648,47.56249331057648,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,n_par,value,27,27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,dof,value,8165,8165,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,2,lrt_statistic,value,162.59880383750874,162.59880383750874,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,2,lrt_p_value,value,2.1289186857610498e-27,2.1289186857610498e-27,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,LL,value,-958.6497625578796,-958.6497625578796,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,AIC,value,1999.2995251157593,1999.2995251157593,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,BIC,value,2122.735572173706,2122.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,CAIC,value,2163.735572173706,2163.735572173706,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,SABIC,value,2198.4144664841374,2198.4144664841374,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,entropy,value,27.211433358632885,27.211433358632885,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,relative_entropy,value,0.8348739062948686,0.8348739062948686,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,ave_pp_min,value,0.9279990679988578,0.9279990679988578,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,occ_k_min,value,12.575455744469282,12.575455744469282,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,min_mm_f,value,0.3286891057236643,0.3286891057236643,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,min_class_perc,value,11.824988248591817,11.824988248591817,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,n_par,value,41,41,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,dof,value,8164,8164,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,3,lrt_statistic,value,70.05810186454346,70.05810186454346,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,3,lrt_p_value,value,1.8838829409048684e-09,1.8838829409048684e-09,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,LL,value,-949.3402471770594,-949.3402471770594,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,AIC,value,2008.6804943541188,2008.6804943541188,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,BIC,value,2174.265435529413,2174.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,CAIC,value,2229.265435529413,2229.265435529413,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,SABIC,value,2275.785903506821,2275.785903506821,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,entropy,value,40.65366172708484,40.65366172708484,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,relative_entropy,value,0.8044972127745241,0.8044972127745241,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,ave_pp_min,value,0.854072022200083,0.854072022200083,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,occ_k_min,value,11.81633971360806,11.81633971360806,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,min_mm_f,value,0.3441074596852924,0.3441074596852924,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,min_class_perc,value,11.554080560445383,11.554080560445383,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,n_par,value,55,55,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,dof,value,8163,8163,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,4,lrt_statistic,value,18.619030761640488,18.619030761640488,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,4,lrt_p_value,value,0.1800229561988888,0.1800229561988888,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,LL,value,-935.7534686216324,-935.7534686216324,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,AIC,value,2009.5069372432647,2009.5069372432647,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,BIC,value,2217.240772535906,2217.240772535906,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,CAIC,value,2286.240772535906,2286.240772535906,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,SABIC,value,2344.6028141802913,2344.6028141802913,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,entropy,value,36.77400974723129,36.77400974723129,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,relative_entropy,value,0.8476734870680634,0.8476734870680634,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,ave_pp_min,value,0.8598327703736425,0.8598327703736425,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,occ_k_min,value,14.943570227805756,14.943570227805756,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,min_mm_f,value,0.5306958926168682,0.5306958926168682,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,min_class_perc,value,8.237303656835055,8.237303656835055,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,n_par,value,69,69,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,dof,value,8162,8162,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,5,lrt_statistic,value,27.173557110854063,27.173557110854063,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,5,lrt_p_value,value,0.0182771416016347,0.0182771416016347,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,LL,value,-927.2746960483752,-927.2746960483752,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,AIC,value,2020.54939209675,2020.54939209675,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,BIC,value,2270.4321215067393,2270.4321215067393,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,CAIC,value,2353.4321215067393,2353.4321215067393,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,SABIC,value,2423.6357368181007,2423.6357368181007,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,entropy,value,52.288138935872794,52.288138935872794,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,relative_entropy,value,0.8054495601153424,0.8054495601153424,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,ave_pp_min,value,0.7351875946820372,0.7351875946820372,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,occ_k_min,value,13.941952332505338,13.941952332505338,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,min_mm_f,value,0.5235521206770002,0.5235521206770002,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,min_class_perc,value,7.897982961910334,7.897982961910334,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,n_par,value,83,83,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,dof,value,8161,8161,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,6,lrt_statistic,value,16.957545146514576,16.957545146514576,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,6,lrt_p_value,value,0.2584473551173779,0.2584473551173779,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,LL,value,-917.0397686628578,-917.0397686628578,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,AIC,value,2028.0795373257156,2028.0795373257156,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,BIC,value,2320.1111608530523,2320.1111608530523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,CAIC,value,2417.1111608530523,2417.1111608530523,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,SABIC,value,2499.1563498313903,2499.1563498313903,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,entropy,value,46.57655248770271,46.57655248770271,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,relative_entropy,value,0.8404292458884792,0.8404292458884792,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,ave_pp_min,value,0.8036985634658246,0.8036985634658246,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,occ_k_min,value,9.528831106404846,9.528831106404846,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,min_mm_f,value,0.6603844723344907,0.6603844723344907,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,min_class_perc,value,6.749573311381398,6.749573311381398,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,n_par,value,97,97,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,dof,value,8160,8160,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,7,lrt_statistic,value,20.469854771034537,20.469854771034537,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,7,lrt_p_value,value,0.1160102141530032,0.1160102141530032,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,LL,value,-906.354530242194,-906.354530242194,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,AIC,value,2034.709060484388,2034.709060484388,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,BIC,value,2368.889578129073,2368.889578129073,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,CAIC,value,2479.889578129073,2479.889578129073,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,SABIC,value,2573.7763407743873,2573.7763407743873,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,entropy,value,45.873842691252065,45.873842691252065,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,relative_entropy,value,0.8529289658729116,0.8529289658729116,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,ave_pp_min,value,0.8462646433021475,0.8462646433021475,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,occ_k_min,value,11.754613205804878,11.754613205804878,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,min_mm_f,value,0.5881333208960187,0.5881333208960187,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,min_class_perc,value,5.5911372550931056,5.5911372550931056,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,n_par,value,111,111,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,dof,value,8159,8159,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,8,lrt_statistic,value,21.370476841327445,21.370476841327445,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,8,lrt_p_value,value,0.0925084820940395,0.0925084820940395,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,LL,value,-900.1044770240758,-900.1044770240758,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,AIC,value,2050.2089540481516,2050.2089540481516,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,BIC,value,2426.5383658101837,2426.5383658101837,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,CAIC,value,2551.5383658101837,2551.5383658101837,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,SABIC,value,2657.2667021224747,2657.2667021224747,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,entropy,value,48.17661576014904,48.17661576014904,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,relative_entropy,value,0.8538258484299455,0.8538258484299455,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,ave_pp_min,value,0.8043704279168085,0.8043704279168085,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,occ_k_min,value,13.919536079700883,13.919536079700883,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,min_mm_f,value,0.6990850294251792,0.6990850294251792,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,min_class_perc,value,5.431211077662268,5.431211077662268,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,n_par,value,125,125,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,dof,value,8158,8158,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,9,lrt_statistic,value,12.500106436236592,12.500106436236592,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,9,lrt_p_value,value,0.566206686203002,0.566206686203002,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,LL,value,-893.1585194520021,-893.1585194520021,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,AIC,value,2064.317038904004,2064.317038904004,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,BIC,value,2482.795344783384,2482.795344783384,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,CAIC,value,2621.795344783384,2621.795344783384,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,SABIC,value,2739.3652547626516,2739.3652547626516,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,entropy,value,39.57694613491832,39.57694613491832,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,relative_entropy,value,0.8854130045534849,0.8854130045534849,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,ave_pp_min,value,0.8061748827228806,0.8061748827228806,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,occ_k_min,value,16.320890113855487,16.320890113855487,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,min_mm_f,value,0.706269972871628,0.706269972871628,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,min_class_perc,value,3.2283462380680734,3.2283462380680734,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,n_par,value,139,139,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,dof,value,8157,8157,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,converged,value,True,True,0.0,INVARIANT,Observed convergence invariant
+synthetic_k1_10_b6_observed,observed_grid,10,lrt_statistic,value,13.891915144147331,13.891915144147331,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,lrt_dof_diff,value,14.0,14.0,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_10_b6_observed,observed_grid,10,lrt_p_value,value,0.4577942073239713,0.4577942073239713,0.0,INVARIANT,Observed-data metric invariant
+synthetic_k1_4_no_bootstrap,class_profiles,1,class_weights_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact class weights invariance
+synthetic_k1_4_no_bootstrap,class_profiles,1,item_probs_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact item probability profile invariance
+synthetic_k1_4_no_bootstrap,class_profiles,2,class_weights_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact class weights invariance
+synthetic_k1_4_no_bootstrap,class_profiles,2,item_probs_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact item probability profile invariance
+synthetic_k1_4_no_bootstrap,class_profiles,3,class_weights_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact class weights invariance
+synthetic_k1_4_no_bootstrap,class_profiles,3,item_probs_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact item probability profile invariance
+synthetic_k1_4_no_bootstrap,class_profiles,4,class_weights_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact class weights invariance
+synthetic_k1_4_no_bootstrap,class_profiles,4,item_probs_max_abs_diff,max_abs_diff,0.0,0.0,0.0,INVARIANT,Exact item probability profile invariance
+synthetic_k1_4_b6,blrt_b6,2,blrt_p_value,p_value,0.6666666666666666,0.1428571428571428,-0.5238095238095238,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_4_b6,blrt_b6,3,blrt_p_value,p_value,0.6666666666666666,0.1428571428571428,-0.5238095238095238,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_4_b6,blrt_b6,4,blrt_p_value,p_value,0.5,1.0,0.5,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,2,blrt_p_value,p_value,0.6666666666666666,0.1428571428571428,-0.5238095238095238,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,3,blrt_p_value,p_value,0.6666666666666666,0.1428571428571428,-0.5238095238095238,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,4,blrt_p_value,p_value,0.5,1.0,0.5,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,5,blrt_p_value,p_value,0.6666666666666666,0.4285714285714285,-0.2380952380952381,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,6,blrt_p_value,p_value,0.6666666666666666,1.0,0.3333333333333333,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,7,blrt_p_value,p_value,0.5,0.5714285714285714,0.0714285714285714,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,8,blrt_p_value,p_value,0.3333333333333333,0.5714285714285714,0.238095238095238,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,9,blrt_p_value,p_value,0.8333333333333334,0.8571428571428571,0.0238095238095237,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_10_b6,blrt_b6,10,blrt_p_value,p_value,0.5,0.7142857142857143,0.2142857142857143,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.1 paired same-sample H0 BLRT with (1+count)/(B_valid+1) and SeedSequence isolation
+synthetic_k1_4_b6,ci_bootstrap_b6,1,BIC,theta_hat,2215.094689641063,2215.094689641063,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,1,BIC,ci_low,2158.992775991544,2165.190078977061,6.197302985517126,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,BIC,ci_high,2241.874904586269,2220.9668749508096,-20.90802963545957,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,AIC,theta_hat,2175.9564308178115,2175.9564308178115,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,1,AIC,ci_low,2119.8545171682927,2126.05182015381,6.197302985517126,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,AIC,ci_high,2202.736645763018,2181.8286161275582,-20.90802963545957,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,SABIC,theta_hat,2239.090436617541,2239.090436617541,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,1,SABIC,ci_low,2182.988522968022,2189.1858259535393,6.197302985517126,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,SABIC,ci_high,2265.8706515627473,2244.9626219272877,-20.90802963545957,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,CAIC,theta_hat,2228.094689641063,2228.094689641063,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,1,CAIC,ci_low,2171.992775991544,2178.190078977061,6.197302985517126,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,CAIC,ci_high,2254.874904586269,2233.9668749508096,-20.90802963545957,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,1,entropy,theta_hat,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,1,entropy,ci_low,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Degenerate k=1 numerical floor unchanged
+synthetic_k1_4_b6,ci_bootstrap_b6,1,entropy,ci_high,1.498801083243961e-13,1.498801083243961e-13,0.0,INVARIANT,Degenerate k=1 numerical floor unchanged
+synthetic_k1_4_b6,ci_bootstrap_b6,2,BIC,theta_hat,2122.644779920902,2122.644779920902,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,BIC,ci_low,2065.969564402166,2039.312072639112,-26.657491763053713,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,BIC,ci_high,2141.740892075922,2156.2364919609795,14.495599885057343,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,AIC,theta_hat,2041.3576269803027,2041.3576269803027,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,AIC,ci_low,1984.6824114615663,1958.0249196985133,-26.65749176305303,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,AIC,ci_high,2060.4537391353233,2074.9493390203806,14.495599885057343,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,SABIC,theta_hat,2172.4821005643566,2172.4821005643566,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,SABIC,ci_low,2115.80688504562,2089.149393282567,-26.657491763053255,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,SABIC,ci_high,2191.578212719377,2206.0738126044344,14.495599885057343,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,CAIC,theta_hat,2149.644779920902,2149.644779920902,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,CAIC,ci_low,2092.969564402166,2066.312072639112,-26.657491763053713,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,CAIC,ci_high,2168.740892075922,2183.2364919609795,14.495599885057343,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,entropy,theta_hat,23.382242125516193,23.382242125516193,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,entropy,ci_low,21.83209444355761,13.733318486756556,-8.098775956801056,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,entropy,ci_high,21.83209444355761,19.804898284317684,-2.027196159239928,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,relative_entropy,theta_hat,0.7751103682710185,0.7751103682710185,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,2,relative_entropy,ci_low,0.7900196374270663,0.8095171430660303,0.019497505638964,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,2,relative_entropy,ci_high,0.7995879480509913,0.8679133968280506,0.0683254487770592,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,BIC,theta_hat,2122.735572173706,2122.735572173706,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,BIC,ci_low,2085.890509507281,2036.4768690566616,-49.41364045061937,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,BIC,ci_high,2085.890509507281,2111.5700555464955,25.67954603921453,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,AIC,theta_hat,1999.2995251157593,1999.2995251157593,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,AIC,ci_low,1962.4544624493344,1913.0408219987153,-49.41364045061914,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,AIC,ci_high,1962.4544624493344,1988.1340084885492,25.679546039214756,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,SABIC,theta_hat,2198.4144664841374,2198.4144664841374,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,SABIC,ci_low,2161.569403817713,2112.155763367093,-49.41364045061982,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,SABIC,ci_high,2161.569403817713,2187.248949856927,25.67954603921407,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,CAIC,theta_hat,2163.735572173706,2163.735572173706,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,CAIC,ci_low,2126.890509507281,2077.4768690566616,-49.41364045061937,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,CAIC,ci_high,2126.890509507281,2152.5700555464955,25.67954603921453,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,entropy,theta_hat,27.211433358632885,27.211433358632885,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,entropy,ci_low,19.73832560650852,14.761061406612251,-4.97726419989627,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,entropy,ci_high,30.32242740538024,22.07919013404563,-8.24323727133461,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,relative_entropy,theta_hat,0.8348739062948686,0.8348739062948686,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,3,relative_entropy,ci_low,0.8159955808605218,0.8660177003189294,0.0500221194584076,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,3,relative_entropy,ci_high,0.904408097934894,0.9104260192070268,0.0060179212721328,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,BIC,theta_hat,2174.265435529413,2174.265435529413,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,BIC,ci_low,2170.0953526987596,2094.566406137207,-75.5289465615524,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,BIC,ci_high,2170.0953526987596,2173.6436127980783,3.548260099318668,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,AIC,theta_hat,2008.6804943541188,2008.6804943541188,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,AIC,ci_low,2004.5104115234656,1928.981464961913,-75.52894656155263,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,AIC,ci_high,2004.5104115234656,2008.0586716227845,3.5482600993188953,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,SABIC,theta_hat,2275.785903506821,2275.785903506821,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,SABIC,ci_low,2271.615820676168,2196.0868741146155,-75.5289465615524,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,SABIC,ci_high,2271.615820676168,2275.1640807754866,3.548260099318668,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,CAIC,theta_hat,2229.265435529413,2229.265435529413,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,CAIC,ci_low,2225.0953526987596,2149.566406137207,-75.5289465615524,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,CAIC,ci_high,2225.0953526987596,2228.6436127980783,3.548260099318668,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,entropy,theta_hat,40.65366172708484,40.65366172708484,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,entropy,ci_low,24.72862328669994,27.85633818429373,3.1277148975937905,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,entropy,ci_high,42.28619555462872,35.09298569767006,-7.19320985695866,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,relative_entropy,theta_hat,0.8044972127745241,0.8044972127745241,0.0,INVARIANT,Observed theta_hat in ci_bootstrap
+synthetic_k1_4_b6,ci_bootstrap_b6,4,relative_entropy,ci_low,0.7966463845842541,0.831238411879947,0.0345920272956928,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter
+synthetic_k1_4_b6,ci_bootstrap_b6,4,relative_entropy,ci_high,0.8810804593875555,0.8660393301473118,-0.0150411292402437,EXPECTED_SCIENTIFIC_CORRECTION,Phase 3B.2 percentile Type 7 CI + SeedSequence + convergence filter

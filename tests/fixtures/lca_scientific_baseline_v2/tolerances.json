@@ -1,0 +1,67 @@
+{
+  "schema_version": "v2",
+  "observed_fit_metrics": {
+    "metrics": [
+      "LL",
+      "AIC",
+      "BIC",
+      "CAIC",
+      "SABIC",
+      "entropy",
+      "relative_entropy",
+      "ave_pp_min",
+      "occ_k_min",
+      "min_mm_f",
+      "min_class_perc",
+      "lrt_statistic",
+      "lrt_p_value"
+    ],
+    "rtol": 1e-09,
+    "atol": 1e-09,
+    "notes": "Observed-data EM solutions are deterministic on fixed software stack; 1e-9 allows minor BLAS/platform rounding across clean clones."
+  },
+  "class_weights_and_profiles": {
+    "rtol": 1e-09,
+    "atol": 1e-09,
+    "notes": "Evaluated on fixed seed=42 synthetic k=1..4 solutions."
+  },
+  "blrt_statistics": {
+    "lr_observed": {
+      "rtol": 1e-09,
+      "atol": 1e-09
+    },
+    "blrt_p_value_exact_same_stack": {
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    "replicate_counts": {
+      "exact_integer_match": true
+    }
+  },
+  "percentile_ci_bounds": {
+    "theta_hat": {
+      "rtol": 1e-09,
+      "atol": 1e-09
+    },
+    "ci_low_and_ci_high": {
+      "rtol": 1e-09,
+      "atol": 1e-09
+    },
+    "valid_rate": {
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    "replicate_counts_and_quality_labels": {
+      "exact_match": true
+    }
+  },
+  "entropy_affine_symmetry": {
+    "atol": 1e-12,
+    "notes": "Exact decreasing-affine identity for Type 7 linear quantiles on joint replicate set."
+  },
+  "comparison_rules": [
+    "Never compare runs with different bootstrap counts B as direct numerical equivalents.",
+    "Never compare runs using different RNG streams or seeds as direct numerical equivalents.",
+    "Legacy c2b15e1 comparisons expect INVARIANT observed metrics and EXPECTED_SCIENTIFIC_CORRECTION for BLRT and percentile CI outputs."
+  ]
+}
