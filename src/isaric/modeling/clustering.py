@@ -216,11 +216,12 @@ class LCA(RAPID):
     fit(), summary(), save(), validation(), report(), decide().
     """
 
-    # LCA-specific default for bootstrap iterations.
-    # Much lower than the global default (1000) because LCA bootstrap
-    # is computationally expensive even for small datasets.
-    # Users can override with fit(n_iterations=N).
-    _LCA_DEFAULT_N_ITERATIONS = 20
+    # LCA-specific default for bootstrap iterations (Phase 3B.1).
+    # Set to 100 for reasonable BLRT resolution (p_min = 1/101 = 0.0099).
+    # Users can override with fit(n_iterations=N); B >= 500 is recommended
+    # for more demanding inferential analyses.
+    _LCA_DEFAULT_N_ITERATIONS = 100
+    _DEFAULT_N_ITERATIONS = _LCA_DEFAULT_N_ITERATIONS
 
     def __init__(
         self,
@@ -448,20 +449,29 @@ class LCA(RAPID):
         n_init    = getattr(self, '_n_init', 5)
         max_iter  = getattr(self, '_max_iter', 500)
 
-        # LCA bootstrap default: 20 iterations (much lighter than global 1000)
-        # Users can override with fit(n_iterations=N)
+        # LCA bootstrap default: 100 iterations when n_iterations is omitted in fit().
+        # Explicit integer overrides (including 1000) are preserved verbatim.
         n_iterations = getattr(self, '_n_iterations', self._LCA_DEFAULT_N_ITERATIONS)
-        if n_iterations == 1000:   # user accepted global default — apply LCA override
-            n_iterations = self._LCA_DEFAULT_N_ITERATIONS
-            if bootstrap:
-                warnings.warn(
-                    f"[LCA] Using n_iterations={n_iterations} for bootstrap "
-                    f"(LCA-specific default — global default of 1000 would be "
-                    f"very slow). Pass fit(n_iterations=N) explicitly for "
-                    f"more precision (e.g., n_iterations=100 for publication).",
-                    UserWarning,
-                    stacklevel=3,
-                )
+        n_iterations_explicit = getattr(self, '_n_iterations_explicit', False)
+        if bootstrap and not n_iterations_explicit:
+            warnings.warn(
+                f"[LCA] Using n_iterations={n_iterations} for bootstrap "
+                f"(LCA-specific default — global default of 1000 would be "
+                f"very slow). Pass fit(n_iterations=N) explicitly to adjust "
+                f"(n_iterations >= 500 recommended for demanding inferential analyses).",
+                UserWarning,
+                stacklevel=3,
+            )
+        elif bootstrap and n_iterations < 100:
+            warnings.warn(
+                f"[LCA] n_iterations={n_iterations} is below 100 "
+                f"(minimum attainable BLRT p-value is 1/{n_iterations + 1} = "
+                f"{1.0 / (n_iterations + 1):.4f}). Use n_iterations >= 100 for "
+                f"standard inference and n_iterations >= 500 for demanding "
+                f"inferential analyses.",
+                UserWarning,
+                stacklevel=3,
+            )
 
         # ── Default param_grid ────────────────────────────────────────────
         if param_grid is None:
@@ -976,15 +986,17 @@ class LCA(RAPID):
             bootstrap_stepmix,
             bootstrap_ci_stepmix,
             bootstrap_selection_rate,
+            _make_seed_sequence,
         )
 
         X_arr = self.X.values if isinstance(self.X, pd.DataFrame) else self.X
         k_list = sorted(self.model_objects.keys())
+        k_seeds = _make_seed_sequence(self._random_seed).spawn(max(len(k_list), 1))
 
         bootstrap_stats_by_k = {}
         ci_rows = []
 
-        for k in k_list:
+        for idx_k, k in enumerate(k_list):
             model_k = self.model_objects[k]
 
             # Parametric bootstrap for this k
@@ -995,7 +1007,7 @@ class LCA(RAPID):
                     Y=None,
                     n_bootstrap=n_iterations,
                     parametric=True,
-                    random_state=self._random_seed,
+                    random_state=k_seeds[idx_k],
                 )
                 stats_k['n_clusters'] = k
                 stats_k['rep'] = range(len(stats_k))
@@ -1071,30 +1083,34 @@ class LCA(RAPID):
         """Not applicable for LCA."""
         return None
 
-    def _run_lrt(self, k_values, n_bootstraps=50):
+    def _run_lrt(self, k_values, n_bootstraps=100):
         """
-        Run Nested LRT, Bootstrapped LRT (BLRT), and bias-corrected CI.
+        Run Nested LRT, paired-H0 Bootstrapped LRT (BLRT), and bootstrap CIs.
 
-        For each consecutive pair (k-1, k), computes:
-        - Nested LRT (chi-square approximation)
-        - BLRT (bootstrap p-value)
-        - Bias-corrected bootstrap CI for each metric
+        For each k in the enumeration grid, runs isolated parametric bootstrap
+        (`bootstrap_stepmix`) for CIs and selection rate. Independently, for each
+        consecutive pair `(k-1, k)`, runs the paired same-sample H0 BLRT
+        (`bootstrap_lrt_stepmix`), generating every bootstrap dataset exclusively
+        under `model_{k-1}` and fitting fresh H0 and H1 clones to the exact same
+        sample using isolated NumPy SeedSequence streams.
 
         Args:
             k_values: List of k tested during grid search.
-            n_bootstraps: Number of bootstrap samples (default 50).
+            n_bootstraps: Number of bootstrap samples (default 100).
 
         Returns:
             Dictionary with:
             - 'nested' (DataFrame): LRT vs k-1 (chi-square).
-            - 'blrt' (DataFrame): Bootstrapped LRT p-values.
-            - 'ci_bootstrap' (DataFrame): Bias-corrected CIs.
+            - 'blrt' (DataFrame): Paired-H0 BLRT p-values and replicate diagnostics.
+            - 'ci_bootstrap' (DataFrame): Bootstrap CIs per k.
             - 'bootstrap_stats' (DataFrame): Full bootstrap stats per k.
+            - 'selection_rate' (DataFrame): Bootstrap selection rate per metric and k.
         """
         from isaric.modelevaluation.gridsearch import (
             bootstrap_stepmix,
             bootstrap_lrt_stepmix,
             bootstrap_ci_stepmix,
+            _make_seed_sequence,
         )
 
         results = {
@@ -1104,23 +1120,30 @@ class LCA(RAPID):
             'bootstrap_stats': None,
         }
 
-        # === Nested LRT (já calculado em _train_model) ===
+        # === Nested LRT (already computed in _train_model) ===
         if hasattr(self, 'nested_models_lrt') and self.nested_models_lrt is not None:
             results['nested'] = self.nested_models_lrt
 
-        # === Prepara dados ===
+        # === Prepare data ===
         X_arr = self.X.values if isinstance(self.X, pd.DataFrame) else self.X
         k_list = sorted(self.model_objects.keys())
 
         if not k_list:
             return results
 
-        # === Bootstrap paramétrico para cada k ===
+        # Deterministic, independent SeedSequence streams:
+        # stream 0 -> per-k parametric bootstrap (CI & selection rate)
+        # stream 1 -> per-pair paired-H0 BLRT
+        master_ss = _make_seed_sequence(self._random_seed)
+        ci_stream, blrt_stream = master_ss.spawn(2)
+        ci_k_seeds = ci_stream.spawn(len(k_list))
+
+        # === Parametric bootstrap per k (for CIs & selection_rate) ===
         bootstrap_stats_by_k = {}
         blrt_rows = []
         ci_rows = []
 
-        for k in k_list:
+        for idx_k, k in enumerate(k_list):
             model_k = self.model_objects[k]
             try:
                 stats_k = bootstrap_stepmix(
@@ -1129,22 +1152,21 @@ class LCA(RAPID):
                     Y=None,
                     n_bootstrap=n_bootstraps,
                     parametric=True,
-                    random_state=self._random_seed,
+                    random_state=ci_k_seeds[idx_k],
                 )
                 stats_k['n_clusters'] = k
                 stats_k['rep'] = range(len(stats_k))
                 bootstrap_stats_by_k[k] = stats_k
-            except Exception as e:
+            except Exception:
                 bootstrap_stats_by_k[k] = None
 
-        # Concatena para guardar
         stats_concat = pd.concat(
             [s for s in bootstrap_stats_by_k.values() if s is not None],
             ignore_index=True
         ) if any(s is not None for s in bootstrap_stats_by_k.values()) else None
         results['bootstrap_stats'] = stats_concat
 
-        # === CI bias-corrected para cada k (independente do BLRT — LCA-05) ===
+        # === Bootstrap CIs per k (independent of BLRT — LCA-05) ===
         for k in k_list:
             stats_k = bootstrap_stats_by_k.get(k)
             if stats_k is None:
@@ -1167,47 +1189,64 @@ class LCA(RAPID):
                     stacklevel=2,
                 )
 
-        # === BLRT: k vs k-1 ===
-        for i in range(1, len(k_list)):
-            k_curr = k_list[i]
-            k_prev = k_list[i-1]
-            stats_curr = bootstrap_stats_by_k.get(k_curr)
-            stats_prev = bootstrap_stats_by_k.get(k_prev)
-            model_curr = self.model_objects[k_curr]
-            model_prev = self.model_objects[k_prev]
+        # === Paired-H0 BLRT: consecutive (k-1, k) pairs ===
+        consecutive_pairs = [
+            (k_list[i - 1], k_list[i])
+            for i in range(1, len(k_list))
+            if k_list[i] - k_list[i - 1] == 1
+        ]
+        blrt_pair_seeds = (
+            blrt_stream.spawn(len(consecutive_pairs))
+            if consecutive_pairs
+            else []
+        )
 
-            # BLRT compares k vs k-1; only compute when k_curr and k_prev are consecutive
-            if k_curr - k_prev == 1:
-                if stats_curr is None or stats_prev is None:
-                    blrt_rows.append({
-                        'n_clusters': k_curr,
-                        'blrt_p_value': np.nan,
-                        'n_bootstraps': n_bootstraps,
-                        'error': 'bootstrap failed for k or k-1',
-                    })
-                else:
-                    try:
-                        p_value = bootstrap_lrt_stepmix(
-                            null_model=model_prev,
-                            alt_model=model_curr,
-                            stats_null=stats_prev,
-                            stats_alt=stats_curr,
-                            X=X_arr,
-                            Y=None,
-                            n_bootstrap=n_bootstraps,
-                        )
-                        blrt_rows.append({
-                            'n_clusters': k_curr,
-                            'blrt_p_value': p_value,
-                            'n_bootstraps': n_bootstraps,
-                        })
-                    except Exception as e:
-                        blrt_rows.append({
-                            'n_clusters': k_curr,
-                            'blrt_p_value': np.nan,
-                            'n_bootstraps': n_bootstraps,
-                            'error': str(e),
-                        })
+        for pair_idx, (k_prev, k_curr) in enumerate(consecutive_pairs):
+            model_prev = self.model_objects[k_prev]
+            model_curr = self.model_objects[k_curr]
+            try:
+                blrt_detail = bootstrap_lrt_stepmix(
+                    null_model=model_prev,
+                    alt_model=model_curr,
+                    X=X_arr,
+                    Y=None,
+                    n_bootstrap=n_bootstraps,
+                    random_state=blrt_pair_seeds[pair_idx],
+                    return_details=True,
+                    _warn_low_b=False,
+                )
+                blrt_rows.append({
+                    'n_clusters':       k_curr,
+                    'k_null':           k_prev,
+                    'lr_observed':      blrt_detail['lr_observed'],
+                    'blrt_p_value':     blrt_detail['p_value'],
+                    'n_bootstraps':     blrt_detail['n_requested'],
+                    'n_requested':      blrt_detail['n_requested'],
+                    'n_valid':          blrt_detail['n_valid'],
+                    'n_failed':         blrt_detail['n_failed'],
+                    'n_converged_null': blrt_detail['n_converged_null'],
+                    'n_converged_alt':  blrt_detail['n_converged_alt'],
+                    'n_negative_lr':    blrt_detail['n_negative_lr'],
+                    'conv_rate_null':   blrt_detail['conv_rate_null'],
+                    'conv_rate_alt':    blrt_detail['conv_rate_alt'],
+                })
+            except Exception as e:
+                blrt_rows.append({
+                    'n_clusters':       k_curr,
+                    'k_null':           k_prev,
+                    'lr_observed':      np.nan,
+                    'blrt_p_value':     np.nan,
+                    'n_bootstraps':     n_bootstraps,
+                    'n_requested':      n_bootstraps,
+                    'n_valid':          0,
+                    'n_failed':         n_bootstraps,
+                    'n_converged_null': 0,
+                    'n_converged_alt':  0,
+                    'n_negative_lr':    0,
+                    'conv_rate_null':   0.0,
+                    'conv_rate_alt':    0.0,
+                    'error':            str(e),
+                })
 
         if blrt_rows:
             results['blrt'] = pd.DataFrame(blrt_rows)
@@ -1223,7 +1262,7 @@ class LCA(RAPID):
                     rep_col='rep',
                 )
                 results['selection_rate'] = sel_rate
-            except Exception as e:
+            except Exception:
                 results['selection_rate'] = None
 
         return results
@@ -2033,6 +2072,28 @@ class LCA(RAPID):
                     for _, r in conv_rates.iterrows()
                 )
                 print(f"  Bootstrap convergence_rate : {rates_str}")
+
+        if (
+            getattr(self, "_bootstrap", False)
+            and hasattr(self, "lrt_results")
+            and isinstance(self.lrt_results, dict)
+        ):
+            blrt_df = self.lrt_results.get("blrt")
+            if (
+                blrt_df is not None
+                and not blrt_df.empty
+                and {"n_clusters", "n_valid", "n_requested"}.issubset(blrt_df.columns)
+            ):
+                blrt_parts = []
+                for _, r in blrt_df.iterrows():
+                    k_alt = int(r["n_clusters"])
+                    k_null = int(r["k_null"]) if "k_null" in r.index and pd.notna(r["k_null"]) else k_alt - 1
+                    n_val = int(r["n_valid"])
+                    n_req = int(r["n_requested"])
+                    n_neg = int(r["n_negative_lr"]) if "n_negative_lr" in r.index and pd.notna(r["n_negative_lr"]) else 0
+                    extra = f", neg_lr={n_neg}" if n_neg > 0 else ""
+                    blrt_parts.append(f"{k_null}->{k_alt}: {n_val}/{n_req}{extra}")
+                print(f"  BLRT valid replicates   : {', '.join(blrt_parts)}")
         print()
 
     def _print_lca_solution_results_section(

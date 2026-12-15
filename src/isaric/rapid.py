@@ -341,6 +341,7 @@ class RAPID(ABC):
     _STATE_CREATED = "created"
     _STATE_FITTED  = "fitted"
     _default_assumptions: bool = False
+    _DEFAULT_N_ITERATIONS: int = 1000
 
     # Model families — used to validate summary(models=[...]) comparisons
     _FAMILY_MAP = {
@@ -1733,7 +1734,7 @@ class RAPID(ABC):
         selection_metric: str = "auto",
         bootstrap: bool = False,
         bootstrap_type: str = "auto",
-        n_iterations: int = 1000,
+        n_iterations: Optional[int] = None,
         balancing: Optional[str] = None,
         threshold: Union[float, str] = 0.5,
         recalibrate: bool = False,
@@ -1783,7 +1784,9 @@ class RAPID(ABC):
                   (LCA only, uses bootstrap_stepmix).
                 Default "auto".
             n_iterations: Number of bootstrap samples. Only used when
-                bootstrap=True. Default 1000.
+                bootstrap=True. If None (omitted), uses the model-specific
+                default (1000 for most models; 100 for LCA). Explicit integer
+                values — including 1000 — are always preserved.
             balancing: Class balancing applied to training data only.
                 Options: None (no balancing, default), "undersample"
                 (random undersampling of majority class), "smote"
@@ -1833,12 +1836,28 @@ class RAPID(ABC):
         from sklearn.model_selection import train_test_split as _sklearn_split
 
         # ── Store params & invalidate stale decision/display state ────────
+        import numbers
+
+        self._n_iterations_explicit = n_iterations is not None
+        if n_iterations is None:
+            resolved_n_iterations = int(getattr(self, "_DEFAULT_N_ITERATIONS", 1000))
+        else:
+            if isinstance(n_iterations, bool) or not isinstance(n_iterations, numbers.Integral):
+                raise ValueError(
+                    f"n_iterations must be a positive integer. Received: {n_iterations!r}"
+                )
+            resolved_n_iterations = int(n_iterations)
+            if resolved_n_iterations < 1:
+                raise ValueError(
+                    f"n_iterations must be at least 1. Received: {n_iterations}"
+                )
+
         self._capture_core_runtime_versions(overwrite=True)
         self._displayed_plots = None
         self._decision        = None
         self._bootstrap      = bootstrap
         self._bootstrap_type = bootstrap_type
-        self._n_iterations   = n_iterations
+        self._n_iterations   = resolved_n_iterations
         self._threshold      = threshold
         self._balancing      = balancing
         self._recalibrate    = recalibrate
@@ -1965,7 +1984,7 @@ class RAPID(ABC):
 
         # ── Bootstrap CIs ─────────────────────────────────────────────────
         if bootstrap:
-            self.bootstrap_results = self._validate_bootstrap(n_iterations)
+            self.bootstrap_results = self._validate_bootstrap(resolved_n_iterations)
 
         self._transition_to(self._STATE_FITTED)
         return self

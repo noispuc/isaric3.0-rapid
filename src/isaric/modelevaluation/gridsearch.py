@@ -352,6 +352,115 @@ def bootstrap_lrt_lca(
         }
 
 
+def _make_seed_sequence(random_state: Optional[Any]) -> np.random.SeedSequence:
+    """Create a deterministic NumPy SeedSequence from an integer, SeedSequence, Generator, or RandomState."""
+    if isinstance(random_state, np.random.SeedSequence):
+        return random_state
+    if random_state is None:
+        return np.random.SeedSequence()
+    if isinstance(random_state, (int, np.integer)):
+        if int(random_state) < 0:
+            raise ValueError(
+                f"random_state must be non-negative. Received: {random_state}"
+            )
+        return np.random.SeedSequence(int(random_state))
+    if isinstance(random_state, np.random.RandomState):
+        return np.random.SeedSequence(int(random_state.randint(0, 2**31 - 1)))
+    if isinstance(random_state, np.random.Generator):
+        return np.random.SeedSequence(int(random_state.integers(0, 2**31 - 1)))
+    raise ValueError(
+        f"Unsupported random_state type: {type(random_state).__name__}. "
+        f"Provide an int, SeedSequence, Generator, RandomState, or None."
+    )
+
+
+def _derive_seed_int(seed_seq: np.random.SeedSequence) -> int:
+    """Derive a non-negative 31-bit integer seed compatible with sklearn and StepMix."""
+    return int(seed_seq.generate_state(1, dtype=np.uint32)[0] & 0x7FFFFFFF)
+
+
+def _seed_stepmix_emission_rng(
+    emission_model: Any,
+    seed_seq: np.random.SeedSequence,
+) -> None:
+    """
+    Recursively assign fresh np.random.RandomState instances to a StepMix
+    emission model (and any nested sub-models) without mutating the original model.
+
+    StepMix.sample() draws class counts and shuffles via `self._mm.random_state`,
+    and delegates feature draws to `self._mm.sample()` (or sub-models inside
+    `Nested.models` and structural `self._sm`). Calling `set_params(random_state=...)`
+    does NOT update those internal RandomState objects on an already-fitted model.
+    """
+    nested_models = getattr(emission_model, "models", None)
+    has_nested = isinstance(nested_models, dict) and len(nested_models) > 0
+
+    if has_nested:
+        ordered_keys = sorted(nested_models.keys(), key=str)
+        spawned = seed_seq.spawn(1 + len(ordered_keys))
+        if hasattr(emission_model, "random_state"):
+            emission_model.random_state = np.random.RandomState(
+                int(spawned[0].generate_state(1, dtype=np.uint32)[0])
+            )
+        for key, child_ss in zip(ordered_keys, spawned[1:]):
+            _seed_stepmix_emission_rng(nested_models[key], child_ss)
+    else:
+        if hasattr(emission_model, "random_state"):
+            emission_model.random_state = np.random.RandomState(
+                int(seed_seq.generate_state(1, dtype=np.uint32)[0])
+            )
+
+
+def _sample_from_stepmix(
+    fitted_estimator: Any,
+    n_samples: int,
+    seed_seq: np.random.SeedSequence,
+) -> Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]:
+    """
+    Generate a parametric bootstrap sample from a deep-copied StepMix estimator
+    using an isolated SeedSequence, guaranteeing zero mutation of fitted_estimator.
+    """
+    import copy
+
+    sampler = copy.deepcopy(fitted_estimator)
+    has_sm = hasattr(sampler, "_sm") and sampler._sm is not None
+    if has_sm:
+        s_mm, s_sm = seed_seq.spawn(2)
+    else:
+        s_mm, s_sm = seed_seq, None
+
+    if hasattr(sampler, "_mm") and sampler._mm is not None:
+        _seed_stepmix_emission_rng(sampler._mm, s_mm)
+    if has_sm:
+        _seed_stepmix_emission_rng(sampler._sm, s_sm)
+    if hasattr(sampler, "random_state"):
+        sampler.random_state = _derive_seed_int(s_mm)
+
+    return sampler.sample(n_samples)
+
+
+def _clone_stepmix_for_bootstrap(
+    fitted_estimator: Any,
+    fit_seed: int,
+    n_init: Optional[int] = None,
+    max_iter: Optional[int] = None,
+) -> Any:
+    """Clone a StepMix estimator for a bootstrap refit with isolated seed and quiet output."""
+    estimator_rep = clone(fitted_estimator)
+    params = estimator_rep.get_params(deep=False)
+    updates: Dict[str, Any] = {"random_state": int(fit_seed)}
+    if "verbose" in params:
+        updates["verbose"] = 0
+    if "progress_bar" in params:
+        updates["progress_bar"] = 0
+    if n_init is not None and "n_init" in params:
+        updates["n_init"] = int(n_init)
+    if max_iter is not None and "max_iter" in params:
+        updates["max_iter"] = int(max_iter)
+    estimator_rep.set_params(**updates)
+    return estimator_rep
+
+
 def bootstrap_stepmix(
     fitted_estimator,
     X,
@@ -362,37 +471,46 @@ def bootstrap_stepmix(
     progress_bar: bool = False
 ):
     """
-    Parametric bootstrap for StepMix estimators.
+    Parametric (or non-parametric) bootstrap for StepMix estimators.
 
-    Resamples data from the fitted estimator's distribution, refits
-    clones, and stores likelihood statistics for each repetition.
-
-    Adapted from the reference implementation in the ISARIC
-    phenotype-clustering branch (Adjbootstrap10.py).
+    Generates isolated per-replicate samples using NumPy SeedSequence without
+    mutating `fitted_estimator` or its internal RNG state, refits fresh clones
+    with distinct per-replicate EM initialization seeds, and stores likelihood
+    and classification statistics for each repetition.
 
     Args:
-        fitted_estimator: Fitted StepMix instance.
+        fitted_estimator: Fitted StepMix instance (never mutated).
         X: Binary matrix (n_samples, n_features).
         Y: Optional structural matrix (n_samples, n_structural).
         n_bootstrap: Number of bootstrap samples (default 100).
-        parametric: If True, samples from fitted estimator; if False,
+        parametric: If True, samples from a deep-copied fitted estimator; if False,
             resamples with replacement from X (non-parametric).
-        random_state: Seed for reproducibility.
+        random_state: Seed for reproducible SeedSequence derivation.
         progress_bar: If True, prints progress info.
 
     Returns:
-        DataFrame with one row per repetition, columns:
+        DataFrame with one row per succeeded repetition, columns:
         LL, AIC, BIC, CAIC, SABIC, entropy, relative_entropy,
-        n_par, n, ncomp, converged.
+        n_par, n, ncomp, converged. Replicate accounting metadata is attached
+        in `df.attrs` (`n_requested`, `n_succeeded`, `n_failed`).
     """
-    import copy
-    from sklearn.base import clone
-    from sklearn.utils.validation import check_random_state, check_is_fitted
+    from sklearn.utils.validation import check_is_fitted
 
     check_is_fitted(fitted_estimator)
 
-    n_samples = X.shape[0]
-    rng = check_random_state(random_state)
+    if n_bootstrap < 1:
+        raise ValueError(
+            f"n_bootstrap must be at least 1. Received: {n_bootstrap}"
+        )
+
+    X_arr = X.values if isinstance(X, pd.DataFrame) else np.asarray(X)
+    Y_arr = (
+        Y.values if isinstance(Y, pd.DataFrame) else np.asarray(Y)
+    ) if Y is not None else None
+    n_samples = X_arr.shape[0]
+
+    master_ss = _make_seed_sequence(random_state)
+    rep_seeds = master_ss.spawn(n_bootstrap)
 
     ll_buffer = []
     aic_buffer = []
@@ -402,22 +520,30 @@ def bootstrap_stepmix(
     entropy_buffer = []
     rel_entropy_buffer = []
     conv_buffer = []
+    n_failed = 0
     npar = None
     ncomp = None
 
     for rep in range(n_bootstrap):
+        s_data, s_fit = rep_seeds[rep].spawn(2)
         if parametric:
-            X_rep, Y_rep, _ = fitted_estimator.sample(n_samples)
+            X_rep, Y_rep, _ = _sample_from_stepmix(
+                fitted_estimator, n_samples, s_data
+            )
         else:
-            idx = rng.choice(n_samples, size=n_samples, replace=True)
-            X_rep = X[idx]
-            Y_rep = Y[idx] if Y is not None else None
+            rng_rep = np.random.default_rng(s_data)
+            idx = rng_rep.integers(0, n_samples, size=n_samples)
+            X_rep = X_arr[idx]
+            Y_rep = Y_arr[idx] if Y_arr is not None else None
 
-        estimator_rep = clone(fitted_estimator)
-        estimator_rep.set_params(verbose=0, random_state=random_state)
+        estimator_rep = _clone_stepmix_for_bootstrap(
+            fitted_estimator,
+            fit_seed=_derive_seed_int(s_fit),
+        )
         try:
             estimator_rep.fit(X_rep, Y_rep)
         except Exception:
+            n_failed += 1
             continue
 
         avg_ll = estimator_rep.score(X_rep, Y_rep)
@@ -449,7 +575,7 @@ def bootstrap_stepmix(
         if progress_bar and (rep + 1) % 10 == 0:
             print(f"  Bootstrap {rep + 1}/{n_bootstrap}")
 
-    return pd.DataFrame({
+    df = pd.DataFrame({
         'LL': ll_buffer,
         'AIC': aic_buffer,
         'BIC': bic_buffer,
@@ -462,42 +588,441 @@ def bootstrap_stepmix(
         'ncomp': ncomp,
         'converged': conv_buffer,
     })
+    df.attrs['n_requested'] = int(n_bootstrap)
+    df.attrs['n_succeeded'] = int(len(ll_buffer))
+    df.attrs['n_failed'] = int(n_failed)
+    return df
 
 
 def bootstrap_lrt_stepmix(
     null_model,
     alt_model,
-    stats_null,
-    stats_alt,
-    X,
+    X=None,
     Y=None,
-    n_bootstrap: int = 100
-) -> float:
+    n_bootstrap: int = 100,
+    random_state: Optional[int] = 42,
+    n_init: Optional[int] = None,
+    max_iter: Optional[int] = None,
+    retry_n_init_multiplier: int = 2,
+    neg_lr_tol: float = 1e-6,
+    min_valid_replicates: Optional[int] = None,
+    return_details: bool = False,
+    *,
+    stats_null=None,
+    stats_alt=None,
+    _warn_low_b: bool = True,
+):
     """
-    Bootstrap Likelihood Ratio Test (BLRT) for StepMix models.
+    Parametric Bootstrap Likelihood Ratio Test (BLRT) for nested StepMix LCA models.
 
-    Compares the observed LRT statistic (k vs k-1) with the bootstrap
-    distribution of LRT statistics under the null (k-1 classes).
+    Implements the standard finite-mixture parametric BLRT (McLachlan 1987;
+    Nylund, Asparouhov & Muthén 2007; Dziak, Lanza & Tan 2014) with the
+    Davison & Hinkley (1997) / Phipson & Smyth (2010) finite-bootstrap
+    p-value correction:
 
-    Adapted from Adjbootstrap10.py (_blrt function).
+    1. Evaluates the observed statistic on the common dataset `(X, Y)`:
+       ``LR_obs = 2 * (LL_alt(X) - LL_null(X))``.
+    2. For each replicate ``b = 1, ..., B``, generates one synthetic sample
+       ``X_b*`` exclusively under a deep-copied ``null_model`` (H0) using an
+       isolated NumPy ``SeedSequence`` stream.
+    3. Fits fresh H0 (``k-1``) and H1 (``k``) clones with multistart EM on the
+       **exact same** ``X_b*`` using distinct per-replicate fitting seeds.
+    4. Computes ``LR_b* = 2 * (LL_alt(X_b*) - LL_null(X_b*))``. If a model fails
+       to converge or produces a materially negative LR (``LR_b* < -neg_lr_tol``),
+       performs at most one retry with increased multistart initialization; if
+       still invalid, records the replicate as failed rather than silently
+       clamping ``LR_b*`` to zero.
+    5. Computes ``p = (1 + count(LR_b* >= LR_obs)) / (B_valid + 1)``, or returns
+       ``np.nan`` with a warning if valid replicates fall below the floor.
+
+    Breaking API change (Phase 3B.1):
+        The legacy signature ``bootstrap_lrt_stepmix(null_model, alt_model,
+        stats_null, stats_alt, X, ...)`` accepted precomputed unpaired bootstrap
+        tables generated from separate datasets and under H1 for ``stats_alt``,
+        which is statistically invalid. Passing ``stats_null`` or ``stats_alt``
+        (by keyword or positionally) now raises a ``ValueError`` with migration
+        guidance.
 
     Args:
-        null_model: Fitted StepMix with k-1 components.
-        alt_model: Fitted StepMix with k components.
-        stats_null: DataFrame from bootstrap_stepmix for null_model.
-        stats_alt: DataFrame from bootstrap_stepmix for alt_model.
-        X: Binary matrix used for fitting.
-        Y: Optional structural matrix.
-        n_bootstrap: Number of bootstrap samples used.
+        null_model: Fitted StepMix estimator with ``k - 1`` components (H0).
+        alt_model: Fitted StepMix estimator with ``k`` components (H1).
+        X: Observed data matrix of shape ``(n_samples, n_features)``.
+        Y: Optional structural matrix of shape ``(n_samples, n_structural)``.
+        n_bootstrap: Number of parametric bootstrap replicates (default 100).
+            Values ``< 100`` emit a warning; ``>= 500`` is recommended for
+            demanding inferential analyses.
+        random_state: Seed for reproducible ``SeedSequence`` derivation (default 42).
+        n_init: Optional multistart count for bootstrap refits. Defaults to each
+            fitted model's ``n_init`` (preserving multistart EM).
+        max_iter: Optional max EM iterations for bootstrap refits. Defaults to
+            each fitted model's ``max_iter``.
+        retry_n_init_multiplier: Multiplier applied to ``n_init`` for the single
+            permitted optimization retry when a replicate fails to converge or
+            yields a materially negative LR (default 2; set ``<= 1`` to disable).
+        neg_lr_tol: Tolerance below zero beyond which ``LR_b* < -neg_lr_tol`` is
+            classified as a materially negative optimization failure (default 1e-6).
+        min_valid_replicates: Minimum valid replicates required to compute a
+            p-value. Defaults to ``max(min(B, 3), ceil(0.70 * B))``, supporting
+            low-B smoke tests while preventing high selective-failure rates from
+            producing misleadingly precise p-values.
+        return_details: If False (default), returns ``float`` p-value. If True,
+            returns a dict containing ``p_value``, ``lr_observed``, replicate
+            accounting counts/rates, ``bootstrap_lr_stats``, and per-replicate
+            audit records.
+        stats_null: Deprecated/removed legacy parameter (raises ``ValueError``).
+        stats_alt: Deprecated/removed legacy parameter (raises ``ValueError``).
 
     Returns:
-        Bootstrap p-value (float in [0, 1]).
+        ``float`` p-value in ``[1/(B_valid+1), 1]`` (or ``np.nan``), or ``dict``
+        when ``return_details=True``.
     """
-    n_samples = X.shape[0]
-    real_stat = 2 * (alt_model.score(X, Y) - null_model.score(X, Y)) * n_samples
-    gen_stats = 2 * (stats_alt["LL"].values - stats_null["LL"].values)
-    b = np.sum(gen_stats > real_stat)
-    return float(b / n_bootstrap)
+    import warnings
+    from sklearn.utils.validation import check_is_fitted
+
+    _LEGACY_MSG = (
+        "bootstrap_lrt_stepmix() no longer accepts precomputed 'stats_null' or "
+        "'stats_alt' DataFrames because comparing log-likelihoods fitted on "
+        "separate datasets (and under H1 rather than H0) is statistically invalid. "
+        "Call bootstrap_lrt_stepmix(null_model, alt_model, X, Y=None, "
+        "n_bootstrap=100, random_state=42) to run paired same-sample H0 BLRT."
+    )
+
+    if stats_null is not None or stats_alt is not None:
+        raise ValueError(_LEGACY_MSG)
+
+    # Detect legacy positional call: (null_model, alt_model, stats_null, stats_alt, X, ...)
+    if (
+        isinstance(X, pd.DataFrame)
+        and isinstance(Y, pd.DataFrame)
+        and "LL" in X.columns
+        and "LL" in Y.columns
+    ) or not isinstance(n_bootstrap, (int, np.integer)):
+        raise ValueError(_LEGACY_MSG)
+
+    if X is None:
+        raise ValueError("Observed data matrix X must be provided.")
+
+    check_is_fitted(null_model)
+    check_is_fitted(alt_model)
+
+    k_null = int(getattr(null_model, "n_components", 0))
+    k_alt = int(getattr(alt_model, "n_components", 0))
+    if k_null < 1 or k_alt <= k_null:
+        raise ValueError(
+            f"BLRT requires null_model.n_components < alt_model.n_components "
+            f"(got k_null={k_null}, k_alt={k_alt})."
+        )
+
+    n_requested = int(n_bootstrap)
+    if n_requested < 1:
+        raise ValueError(
+            f"n_bootstrap must be at least 1. Received: {n_bootstrap}"
+        )
+
+    if _warn_low_b and n_requested < 100:
+        warnings.warn(
+            f"[LCA BLRT] n_bootstrap={n_requested} is below 100 "
+            f"(minimum attainable p-value is 1/{n_requested + 1} = "
+            f"{1.0 / (n_requested + 1):.4f}). Use n_bootstrap >= 100 for "
+            f"standard inference and n_bootstrap >= 500 for demanding "
+            f"inferential analyses.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    X_arr = X.values if isinstance(X, pd.DataFrame) else np.asarray(X)
+    Y_arr = (
+        Y.values if isinstance(Y, pd.DataFrame) else np.asarray(Y)
+    ) if Y is not None else None
+
+    if X_arr.ndim != 2 or X_arr.shape[0] < 2:
+        raise ValueError(
+            f"X must be a 2D array with at least 2 observations. "
+            f"Received shape: {X_arr.shape}"
+        )
+
+    n_samples = int(X_arr.shape[0])
+
+    ll_null_obs = float(null_model.score(X_arr, Y_arr) * n_samples)
+    ll_alt_obs = float(alt_model.score(X_arr, Y_arr) * n_samples)
+    lr_observed = float(2.0 * (ll_alt_obs - ll_null_obs))
+    if lr_observed < -neg_lr_tol:
+        warnings.warn(
+            f"[LCA BLRT] Observed LR statistic for k={k_null}->{k_alt} is "
+            f"materially negative ({lr_observed:.6f}), indicating that the "
+            f"observed alternative model may have converged to a suboptimal "
+            f"local maximum. Consider increasing n_init or max_iter.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    base_n_init_null = (
+        int(n_init)
+        if n_init is not None
+        else max(int(getattr(null_model, "n_init", 5)), 1)
+    )
+    base_n_init_alt = (
+        int(n_init)
+        if n_init is not None
+        else max(int(getattr(alt_model, "n_init", 5)), 1)
+    )
+    base_max_iter_null = (
+        int(max_iter)
+        if max_iter is not None
+        else int(getattr(null_model, "max_iter", 500))
+    )
+    base_max_iter_alt = (
+        int(max_iter)
+        if max_iter is not None
+        else int(getattr(alt_model, "max_iter", 500))
+    )
+
+    master_ss = _make_seed_sequence(random_state)
+    rep_seeds = master_ss.spawn(n_requested)
+
+    valid_lr_stats: List[float] = []
+    replicate_rows: List[Dict[str, Any]] = []
+    n_converged_null = 0
+    n_converged_alt = 0
+    n_negative_lr = 0
+    n_retried = 0
+    n_retry_recovered = 0
+    n_fit_exceptions = 0
+    n_non_converged = 0
+
+    for rep in range(n_requested):
+        s_samp, s_h0, s_h1, s_r0, s_r1 = rep_seeds[rep].spawn(5)
+
+        try:
+            X_star, Y_star, _ = _sample_from_stepmix(null_model, n_samples, s_samp)
+        except Exception as exc:
+            n_fit_exceptions += 1
+            replicate_rows.append({
+                "rep": rep,
+                "ll_null": np.nan,
+                "ll_alt": np.nan,
+                "lr_stat": np.nan,
+                "converged_null": False,
+                "converged_alt": False,
+                "retried": False,
+                "negative_lr": False,
+                "valid": False,
+                "failure_reason": f"sampling_exception: {exc}",
+            })
+            continue
+
+        # Attempt 1: fit H0 and H1 on the EXACT SAME H0-generated sample (X_star, Y_star)
+        m0 = _clone_stepmix_for_bootstrap(
+            null_model,
+            fit_seed=_derive_seed_int(s_h0),
+            n_init=base_n_init_null,
+            max_iter=base_max_iter_null,
+        )
+        m1 = _clone_stepmix_for_bootstrap(
+            alt_model,
+            fit_seed=_derive_seed_int(s_h1),
+            n_init=base_n_init_alt,
+            max_iter=base_max_iter_alt,
+        )
+
+        fit_error = None
+        ll0 = np.nan
+        ll1 = np.nan
+        conv0 = False
+        conv1 = False
+        lr_b = np.nan
+
+        try:
+            m0.fit(X_star, Y_star)
+            conv0 = bool(getattr(m0, "converged_", True))
+            ll0 = float(m0.score(X_star, Y_star) * n_samples)
+        except Exception as exc:
+            fit_error = f"null_fit_exception: {exc}"
+
+        if fit_error is None:
+            try:
+                m1.fit(X_star, Y_star)
+                conv1 = bool(getattr(m1, "converged_", True))
+                ll1 = float(m1.score(X_star, Y_star) * n_samples)
+            except Exception as exc:
+                fit_error = f"alt_fit_exception: {exc}"
+
+        if fit_error is None:
+            lr_b = float(2.0 * (ll1 - ll0))
+
+        # Single documented retry with increased multistart EM on non-convergence
+        # or materially negative LR (optimization local-optimum issue).
+        retried = False
+        if (
+            fit_error is None
+            and retry_n_init_multiplier > 1
+            and (
+                not conv0
+                or not conv1
+                or not np.isfinite(lr_b)
+                or lr_b < -neg_lr_tol
+            )
+        ):
+            retried = True
+            n_retried += 1
+            retry_null = (not conv0) or (not np.isfinite(ll0))
+            retry_alt = (
+                (not conv1)
+                or (not np.isfinite(ll1))
+                or (np.isfinite(lr_b) and lr_b < -neg_lr_tol)
+            )
+
+            if retry_null:
+                n_init_r0 = max(
+                    base_n_init_null * int(retry_n_init_multiplier),
+                    base_n_init_null + 5,
+                )
+                m0_retry = _clone_stepmix_for_bootstrap(
+                    null_model,
+                    fit_seed=_derive_seed_int(s_r0),
+                    n_init=n_init_r0,
+                    max_iter=base_max_iter_null * 2 if not conv0 else base_max_iter_null,
+                )
+                try:
+                    m0_retry.fit(X_star, Y_star)
+                    c0_r = bool(getattr(m0_retry, "converged_", True))
+                    ll0_r = float(m0_retry.score(X_star, Y_star) * n_samples)
+                    if (c0_r and not conv0) or (
+                        c0_r == conv0 and np.isfinite(ll0_r) and (not np.isfinite(ll0) or ll0_r > ll0)
+                    ):
+                        conv0, ll0 = c0_r, ll0_r
+                except Exception:
+                    pass
+
+            if retry_alt:
+                n_init_r1 = max(
+                    base_n_init_alt * int(retry_n_init_multiplier),
+                    base_n_init_alt + 5,
+                )
+                m1_retry = _clone_stepmix_for_bootstrap(
+                    alt_model,
+                    fit_seed=_derive_seed_int(s_r1),
+                    n_init=n_init_r1,
+                    max_iter=base_max_iter_alt * 2 if not conv1 else base_max_iter_alt,
+                )
+                try:
+                    m1_retry.fit(X_star, Y_star)
+                    c1_r = bool(getattr(m1_retry, "converged_", True))
+                    ll1_r = float(m1_retry.score(X_star, Y_star) * n_samples)
+                    if (c1_r and not conv1) or (
+                        c1_r == conv1 and np.isfinite(ll1_r) and (not np.isfinite(ll1) or ll1_r > ll1)
+                    ):
+                        conv1, ll1 = c1_r, ll1_r
+                except Exception:
+                    pass
+
+            lr_b = float(2.0 * (ll1 - ll0))
+
+        # Accounting & validity classification (never clamp negative LR silently)
+        n_converged_null += int(conv0)
+        n_converged_alt += int(conv1)
+
+        is_neg = False
+        valid = False
+        failure_reason = ""
+
+        if fit_error is not None:
+            n_fit_exceptions += 1
+            failure_reason = fit_error
+        elif not (conv0 and conv1):
+            n_non_converged += 1
+            failure_reason = "non_converged"
+        elif not np.isfinite(lr_b):
+            n_fit_exceptions += 1
+            failure_reason = "non_finite_lr"
+        elif lr_b < -neg_lr_tol:
+            is_neg = True
+            n_negative_lr += 1
+            failure_reason = "negative_lr"
+        else:
+            valid = True
+            valid_lr_stats.append(lr_b)
+            if retried:
+                n_retry_recovered += 1
+
+        replicate_rows.append({
+            "rep": rep,
+            "ll_null": ll0,
+            "ll_alt": ll1,
+            "lr_stat": lr_b,
+            "converged_null": conv0,
+            "converged_alt": conv1,
+            "retried": retried,
+            "negative_lr": is_neg,
+            "valid": valid,
+            "failure_reason": failure_reason,
+        })
+
+    n_valid = len(valid_lr_stats)
+    n_failed = n_requested - n_valid
+    conv_rate_null = float(n_converged_null / n_requested)
+    conv_rate_alt = float(n_converged_alt / n_requested)
+    valid_rate = float(n_valid / n_requested)
+
+    if min_valid_replicates is not None:
+        effective_min_valid = max(1, int(min_valid_replicates))
+    else:
+        effective_min_valid = max(
+            min(n_requested, 3),
+            int(np.ceil(0.70 * n_requested)),
+        )
+
+    valid_lr_arr = np.asarray(valid_lr_stats, dtype=float)
+    if n_valid < effective_min_valid or n_valid == 0:
+        n_ge = 0
+        p_value = float("nan")
+        warnings.warn(
+            f"[LCA BLRT] Insufficient valid replicates for k={k_null}->{k_alt}: "
+            f"n_valid={n_valid}/{n_requested} (minimum required={effective_min_valid}; "
+            f"n_failed={n_failed}, non_converged={n_non_converged}, "
+            f"negative_lr={n_negative_lr}, exceptions={n_fit_exceptions}). "
+            f"Returning NaN to avoid selective-failure bias.",
+            UserWarning,
+            stacklevel=2,
+        )
+    else:
+        n_ge = int(np.sum(valid_lr_arr >= lr_observed))
+        p_value = float((1 + n_ge) / (n_valid + 1))
+        if n_failed > 0:
+            warnings.warn(
+                f"[LCA BLRT] Excluded {n_failed}/{n_requested} invalid replicates "
+                f"for k={k_null}->{k_alt} (non_converged={n_non_converged}, "
+                f"negative_lr={n_negative_lr}, exceptions={n_fit_exceptions}); "
+                f"p-value computed over n_valid={n_valid} replicates. Interpret "
+                f"with caution for potential selective-failure bias.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+    if return_details:
+        return {
+            "k_null": k_null,
+            "k_alt": k_alt,
+            "lr_observed": lr_observed,
+            "p_value": p_value,
+            "n_requested": n_requested,
+            "n_valid": n_valid,
+            "n_failed": n_failed,
+            "n_converged_null": n_converged_null,
+            "n_converged_alt": n_converged_alt,
+            "n_negative_lr": n_negative_lr,
+            "n_retried": n_retried,
+            "n_retry_recovered": n_retry_recovered,
+            "conv_rate_null": conv_rate_null,
+            "conv_rate_alt": conv_rate_alt,
+            "valid_rate": valid_rate,
+            "n_ge_observed": n_ge,
+            "min_valid_replicates": effective_min_valid,
+            "bootstrap_lr_stats": valid_lr_arr,
+            "replicate_records": pd.DataFrame(replicate_rows),
+        }
+
+    return p_value
 
 
 def bootstrap_ci_stepmix(
