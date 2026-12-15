@@ -978,6 +978,7 @@ class LCA(RAPID):
                 'bootstrap_stats':  stats_df,
                 'n_bootstraps':     n_iterations,
                 'bootstrap_type':   'parametric',
+                'ci_method':        'percentile',
                 'source':           'lrt_results',
             }
 
@@ -1069,6 +1070,7 @@ class LCA(RAPID):
             'bootstrap_stats': stats_concat,
             'n_bootstraps': n_iterations,
             'bootstrap_type': 'parametric',
+            'ci_method': 'percentile',
         }
 
     def _validate_sensitivity(self):
@@ -1282,14 +1284,16 @@ class LCA(RAPID):
                 "Run fit(bootstrap=True) or fit(bootstrap_likelihood=True)."
             )
 
-        bootstrap_type = getattr(self, '_bootstrap_type', 'auto')
-        type_label = {
-            'parametric':     'Parametric',
-            'bias_corrected': 'Bias-corrected',
-            'percentile':     'Percentile',
-            'bca':            'BCa',
-            'auto':           'Parametric',
-        }.get(bootstrap_type, bootstrap_type.title())
+        ci_method = None
+        if 'ci_method' in ci_df.columns:
+            methods = ci_df['ci_method'].dropna().unique().tolist()
+            if len(methods) == 1:
+                ci_method = str(methods[0]).strip().lower()
+
+        if ci_method == 'percentile' or ci_method is None:
+            type_label = 'Parametric Percentile'
+        else:
+            type_label = f"Parametric {ci_method.replace('_', ' ').title()}"
 
         reorder = getattr(self, '_display_reorder', None)
         return ci_df, type_label, reorder

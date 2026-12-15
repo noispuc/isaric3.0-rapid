@@ -974,4 +974,3 @@ def test_m1_non_lca_default_n_iterations_remains_1000(monkeypatch):
     m_surv_nb.fit(bootstrap=False)
     assert seen_surv == [1000, 30]
     assert m_surv_nb._n_iterations == 1000
-

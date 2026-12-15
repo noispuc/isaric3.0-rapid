@@ -397,25 +397,48 @@ def bootstrap_ci_plot(
     Returns:
         Plotly Figure or Matplotlib Figure.
     """
-    if title is None:
-        title = f"{metric} with Bootstrap CI"
-
     # Filtra o metric escolhido
     df = ci_df[ci_df['metric'] == metric].copy()
     if df.empty:
         raise ValueError(f"Metric '{metric}' not found in ci_df.")
 
     df = df.sort_values(x_col)
+    meta = _resolve_ci_confidence_meta(df, metrics=[metric])
+    m_meta = meta["per_metric"].get(metric, {
+        "conf_label": meta["conf_label"],
+        "quantile_range": meta["quantile_range"],
+        "method_label": meta["method_label"],
+    })
+    quality_note = _format_ci_quality_note(df, metrics=[metric])
+    is_ic = metric in {"AIC", "BIC", "CAIC", "SABIC"}
+
+    if title is None:
+        title = (
+            f"{metric} — {m_meta['conf_label']} Parametric Bootstrap CI "
+            f"({m_meta['method_label']})"
+        )
 
     if backend == "plotly":
         return _bootstrap_ci_plotly(
             df, title, xaxis_title or x_col, yaxis_title or metric,
-            color, height, width, theta_col, lower_col, upper_col, x_col
+            color, height, width, theta_col, lower_col, upper_col, x_col,
+            metric=metric,
+            conf_label=m_meta["conf_label"],
+            quantile_range=m_meta["quantile_range"],
+            method_label=m_meta["method_label"],
+            is_ic=is_ic,
+            quality_note=quality_note,
         )
     elif backend == "matplotlib":
         return _bootstrap_ci_matplotlib(
             df, title, xaxis_title or x_col, yaxis_title or metric,
-            color, height, width, theta_col, lower_col, upper_col, x_col
+            color, height, width, theta_col, lower_col, upper_col, x_col,
+            metric=metric,
+            conf_label=m_meta["conf_label"],
+            quantile_range=m_meta["quantile_range"],
+            method_label=m_meta["method_label"],
+            is_ic=is_ic,
+            quality_note=quality_note,
         )
     else:
         raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
@@ -489,17 +512,281 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     return hex_color
 
 
-def _format_bootstrap_ci_header(bootstrap_type_label: str) -> str:
-    """Ensure 'Parametric Bootstrap' and '95% Confidence Interval' are explicit in titles."""
-    lbl = (bootstrap_type_label or "Parametric").strip()
+def _format_pct_num(val: float) -> str:
+    """Format a percentage number cleanly (e.g. 95 -> '95', 2.5 -> '2.5')."""
+    rounded = round(float(val), 4)
+    if abs(rounded - round(rounded)) < 1e-6:
+        return str(int(round(rounded)))
+    return f"{rounded:g}"
+
+
+def _format_ordinal_pct(val: float) -> str:
+    """Format a percentile rank as an ordinal string (e.g. 2.5 -> '2.5th', 5 -> '5th')."""
+    num_str = _format_pct_num(val)
+    if "." in num_str:
+        return f"{num_str}th"
+    n = int(num_str)
+    if 10 <= (n % 100) <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _alpha_to_labels(alpha: float) -> dict:
+    """Convert alpha in (0, 1) to confidence-level and percentile-range strings."""
+    conf_pct = (1.0 - alpha) * 100.0
+    lo_pct = (alpha / 2.0) * 100.0
+    hi_pct = (1.0 - alpha / 2.0) * 100.0
+    return {
+        "alpha": float(alpha),
+        "conf_label": f"{_format_pct_num(conf_pct)}%",
+        "quantile_range": f"{_format_ordinal_pct(lo_pct)}–{_format_ordinal_pct(hi_pct)}",
+    }
+
+
+def _resolve_ci_confidence_meta(
+    ci_df: pd.DataFrame,
+    metrics: Optional[List[str]] = None,
+) -> dict:
+    """
+    Derive confidence level and interval method metadata dynamically from ci_df.
+
+    - Defaults to alpha=0.05 (95%, 2.5th–97.5th) when older DataFrames lack 'alpha'.
+    - Raises ValueError if a single metric contains conflicting alpha values or
+      invalid alpha values outside (0, 1).
+    - Labels plots 'Mixed-Level' when distinct metrics carry different valid alphas
+      so no metric is ever mislabeled.
+    """
+    sub = ci_df
+    if metrics is not None and 'metric' in ci_df.columns:
+        sub = ci_df[ci_df['metric'].isin(metrics)]
+
+    method_label = "Percentile"
+    if 'ci_method' in sub.columns:
+        methods = [
+            str(m).strip()
+            for m in sub['ci_method'].dropna().unique().tolist()
+            if str(m).strip()
+        ]
+        if len(methods) == 1:
+            method_label = methods[0].replace("_", " ").title()
+
+    has_alpha = 'alpha' in sub.columns
+    per_metric = {}
+    metric_list = (
+        list(metrics)
+        if metrics is not None
+        else (sub['metric'].dropna().unique().tolist() if 'metric' in sub.columns else ["metric"])
+    )
+
+    distinct_alphas = set()
+    for m in metric_list:
+        m_sub = sub[sub['metric'] == m] if 'metric' in sub.columns else sub
+        if has_alpha and not m_sub.empty:
+            raw_a = pd.to_numeric(m_sub['alpha'], errors='coerce').dropna().to_numpy(dtype=float)
+            if len(raw_a) == 0:
+                a_val = 0.05
+            else:
+                if not np.all(np.isfinite(raw_a)) or np.any(raw_a <= 0.0) or np.any(raw_a >= 1.0):
+                    raise ValueError(
+                        f"Invalid alpha values for metric '{m}' in ci_df: {raw_a.tolist()}. "
+                        f"Expected finite values strictly in (0, 1)."
+                    )
+                uniq_a = sorted({round(float(x), 9) for x in raw_a})
+                if len(uniq_a) > 1:
+                    raise ValueError(
+                        f"Inconsistent alpha values within metric '{m}': {uniq_a}. "
+                        f"Cannot render a single confidence band with mixed alpha levels."
+                    )
+                a_val = uniq_a[0]
+        else:
+            a_val = 0.05
+
+        distinct_alphas.add(round(a_val, 9))
+        m_info = _alpha_to_labels(a_val)
+        m_info["method_label"] = method_label
+        per_metric[m] = m_info
+
+    if len(distinct_alphas) <= 1:
+        a_common = next(iter(distinct_alphas), 0.05)
+        common = _alpha_to_labels(a_common)
+        return {
+            "is_uniform": True,
+            "alpha": common["alpha"],
+            "conf_label": common["conf_label"],
+            "quantile_range": common["quantile_range"],
+            "method_label": method_label,
+            "per_metric": per_metric,
+        }
+
+    return {
+        "is_uniform": False,
+        "alpha": None,
+        "conf_label": "Mixed-Level",
+        "quantile_range": "metric-specific",
+        "method_label": method_label,
+        "per_metric": per_metric,
+    }
+
+
+def _format_ci_quality_note(
+    ci_df: pd.DataFrame,
+    metrics: Optional[List[str]] = None,
+) -> str:
+    """Summarize low-B, selective-failure, or undefined CI quality flags concisely."""
+    if 'ci_quality' not in ci_df.columns:
+        return ""
+    sub = ci_df
+    if metrics is not None and 'metric' in ci_df.columns:
+        sub = ci_df[ci_df['metric'].isin(metrics)]
+    qualities = set(sub['ci_quality'].dropna().astype(str).tolist())
+    flags = []
+    if 'low_b_exploratory' in qualities or 'low_b_and_selective_failure' in qualities:
+        flags.append("low-B exploratory replication")
+    if 'caution_selective_failure' in qualities or 'low_b_and_selective_failure' in qualities:
+        flags.append("selective-failure exclusions")
+    if 'undefined' in qualities:
+        flags.append("undefined interval(s)")
+    if not flags:
+        return ""
+    return f" Quality caution: {'; '.join(flags)}."
+
+
+def _format_bootstrap_ci_header(
+    bootstrap_type_label: str,
+    conf_label: str = "95%",
+    is_uniform: bool = True,
+) -> str:
+    """Ensure 'Parametric Bootstrap', percentile method, and dynamic confidence level are explicit in titles."""
+    lbl = (bootstrap_type_label or "Parametric Percentile").strip()
     lower = lbl.lower()
     if "parametric" not in lower:
         lbl = f"Parametric Bootstrap ({lbl})"
     elif "bootstrap" not in lower:
-        lbl = f"{lbl} Bootstrap"
-    if "95%" not in lower and "confidence interval" not in lower and "ci" not in lower:
-        lbl = f"{lbl}, 95% Confidence Interval"
+        if lower == "parametric":
+            lbl = "Parametric Bootstrap (Percentile)"
+        elif lower.startswith("parametric "):
+            rest = lbl[len("parametric "):].strip()
+            lbl = f"Parametric Bootstrap ({rest})"
+        else:
+            lbl = f"{lbl} Bootstrap"
+    if "%" not in lower and "confidence interval" not in lower and "ci" not in lower and "mixed-level" not in lower:
+        if is_uniform:
+            lbl = f"{lbl}, {conf_label} Confidence Interval"
+        else:
+            lbl = f"{lbl}, Mixed-Level Confidence Intervals"
     return lbl
+
+
+def _build_bootstrap_interpretation_note(
+    meta: dict,
+    is_ic: bool = False,
+    is_entropy: bool = False,
+    quality_note: str = "",
+) -> str:
+    """Build scientifically accurate Plotly subtitle text for LCA bootstrap CI plots."""
+    conf = meta["conf_label"]
+    qrange = meta["quantile_range"]
+    method = meta["method_label"]
+    if meta["is_uniform"]:
+        band_desc = f"{conf} Parametric Bootstrap CI ({method}, {qrange} refit quantiles [ci_low, ci_high])"
+    else:
+        band_desc = f"Mixed-Level Parametric Bootstrap CIs ({method}, per-metric refit quantiles [ci_low, ci_high])"
+
+    if is_ic:
+        caveat = (
+            "AIC/BIC/CAIC/SABIC are model-fit criteria (not ordinary model parameters); "
+            "bands summarize the fitted-model refit distribution, may not enclose θ̂, "
+            "and do not guarantee nominal frequentist coverage under model misspecification."
+        )
+    elif is_entropy:
+        caveat = (
+            "Bands summarize the fitted-model refit distribution, may not enclose θ̂, "
+            "do not guarantee nominal coverage under misspecification, and relative_entropy is undefined at k=1."
+        )
+    else:
+        caveat = (
+            "Bands summarize the fitted-model refit distribution, may not enclose θ̂, "
+            "and do not guarantee nominal frequentist coverage under model misspecification."
+        )
+    return (
+        f"Solid line + marker = Observed sample point estimate (θ̂); "
+        f"Shaded band + dashed bounds = {band_desc}. {caveat}{quality_note}"
+    )
+
+
+def _build_bootstrap_footnote(
+    meta: dict,
+    is_ic: bool = False,
+    is_entropy: bool = False,
+    quality_note: str = "",
+) -> str:
+    """Build scientifically accurate Matplotlib footnote text for LCA bootstrap CI plots."""
+    conf = meta["conf_label"]
+    qrange = meta["quantile_range"]
+    method = meta["method_label"].lower()
+    if meta["is_uniform"]:
+        int_desc = f"{conf} parametric bootstrap {method} intervals ({qrange} refit quantiles)"
+    else:
+        int_desc = f"mixed-level parametric bootstrap {method} intervals (per-metric refit quantiles)"
+
+    if is_ic:
+        return (
+            f"Note: AIC/BIC/CAIC/SABIC are model-fit criteria, not model parameters. "
+            f"θ̂ is evaluated on the observed sample; {int_desc} summarize refit variability, "
+            f"may not enclose θ̂, and do not guarantee nominal coverage under misspecification.{quality_note}"
+        )
+    if is_entropy:
+        return (
+            f"Note: θ̂ is evaluated on the observed sample; {int_desc} summarize fitted-model refit variability, "
+            f"may not enclose θ̂, and do not guarantee nominal coverage under misspecification "
+            f"(relative_entropy undefined at k=1).{quality_note}"
+        )
+    return (
+        f"Note: θ̂ is evaluated on the observed sample; {int_desc} summarize fitted-model refit variability, "
+        f"may not enclose θ̂, and do not guarantee nominal coverage under misspecification.{quality_note}"
+    )
+
+
+def _iter_finite_ci_segments(
+    sub: pd.DataFrame,
+    x_col: str,
+    lower_col: str = "ci_low",
+    upper_col: str = "ci_high",
+):
+    """
+    Yield contiguous (x_seg, lo_seg, hi_seg) numpy arrays for rows where both
+    CI bounds are finite, preventing misleading bands across undefined CIs.
+    """
+    x_arr = sub[x_col].to_numpy()
+    lo_arr = pd.to_numeric(sub[lower_col], errors="coerce").to_numpy(dtype=float)
+    hi_arr = pd.to_numeric(sub[upper_col], errors="coerce").to_numpy(dtype=float)
+    valid = np.isfinite(lo_arr) & np.isfinite(hi_arr)
+
+    segments = []
+    n = len(valid)
+    idx = 0
+    while idx < n:
+        if not valid[idx]:
+            idx += 1
+            continue
+        start = idx
+        while idx < n and valid[idx]:
+            idx += 1
+        segments.append((x_arr[start:idx], lo_arr[start:idx], hi_arr[start:idx]))
+    return segments
+
+
+def _format_ci_hover_strings(lo_arr: np.ndarray, hi_arr: np.ndarray) -> List[str]:
+    """Format per-point CI bounds for Plotly hover tooltips without rendering NaN."""
+    labels = []
+    for lo, hi in zip(lo_arr, hi_arr):
+        if np.isfinite(lo) and np.isfinite(hi):
+            labels.append(f"[{lo:.3f}, {hi:.3f}]")
+        else:
+            labels.append("Undefined (insufficient valid replicates)")
+    return labels
 
 
 def bootstrap_metrics_ci_plot(
@@ -507,7 +794,7 @@ def bootstrap_metrics_ci_plot(
     x_col: str = "n_clusters",
     metrics: Optional[List[str]] = None,
     xaxis_title: str = "Number of Classes (k)",
-    bootstrap_type_label: str = "Parametric",
+    bootstrap_type_label: str = "Parametric Percentile",
     reorder: Optional[dict] = None,
     height: int = 600,
     width: int = 950,
@@ -516,10 +803,11 @@ def bootstrap_metrics_ci_plot(
     """
     Consolidated bootstrap CI plot for LCA metrics.
 
-    Displays observed values with CI bands for all available metrics
-    (AIC, BIC, CAIC, SABIC, entropy, relative_entropy) in a single
-    figure. Uses distinct colors and shapes for colorblind / B&W
-    accessibility. CI type is included in the plot title.
+    Displays observed values with percentile bootstrap interval bands for all
+    available metrics (AIC, BIC, CAIC, SABIC, entropy, relative_entropy) in a
+    single figure. Uses distinct colors and shapes for colorblind / B&W
+    accessibility. Interval method and confidence level are derived dynamically
+    from ``ci_df['alpha']`` (default 0.05 -> 95%).
 
     Args:
         ci_df: DataFrame from bootstrap_ci_stepmix. Expected columns:
@@ -528,7 +816,7 @@ def bootstrap_metrics_ci_plot(
         metrics: Metrics to include. If None, uses all in ci_df.
         xaxis_title: X-axis label (default "Number of Classes (k)").
         bootstrap_type_label: CI type string for title annotation
-            (e.g. "Bias-corrected", "Parametric").
+            (default "Parametric Percentile").
         reorder: Optional dict {original_class_idx: new_position}.
             Applied to x-axis when x_col represents class indices.
         height: Figure height in pixels.
@@ -553,16 +841,25 @@ def bootstrap_metrics_ci_plot(
             f"Available: {ci_df['metric'].unique().tolist()}"
         )
 
-    header_label = _format_bootstrap_ci_header(bootstrap_type_label)
+    meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
+    quality_note = _format_ci_quality_note(ci_df, metrics=metrics)
+    is_ic = set(metrics).issubset({"AIC", "BIC", "CAIC", "SABIC"})
+    header_label = _format_bootstrap_ci_header(
+        bootstrap_type_label,
+        conf_label=meta["conf_label"],
+        is_uniform=meta["is_uniform"],
+    )
     title = f"Bootstrap CI ({header_label}) — All Metrics ({', '.join(metrics)})"
 
     if backend == "plotly":
         return _bootstrap_metrics_ci_plotly(
-            ci_df, x_col, metrics, title, xaxis_title, height, width
+            ci_df, x_col, metrics, title, xaxis_title, height, width,
+            meta=meta, is_ic=is_ic, quality_note=quality_note,
         )
     elif backend == "matplotlib":
         return _bootstrap_metrics_ci_matplotlib(
-            ci_df, x_col, metrics, title, xaxis_title, height, width
+            ci_df, x_col, metrics, title, xaxis_title, height, width,
+            meta=meta, is_ic=is_ic, quality_note=quality_note,
         )
     else:
         raise ValueError(
@@ -576,17 +873,18 @@ def bootstrap_metrics_ic_plot(
     metrics: Optional[List[str]] = None,
     xaxis_title: str = "Number of Classes (k)",
     yaxis_title: str = "Information Criterion Value (AIC, BIC, CAIC, SABIC)",
-    bootstrap_type_label: str = "Parametric",
+    bootstrap_type_label: str = "Parametric Percentile",
     reorder: Optional[dict] = None,
     height: int = 580,
     width: int = 920,
     backend: str = "plotly",
 ):
     """
-    Bootstrap CI plot for LCA Information Criteria (AIC, BIC, CAIC, SABIC).
+    Bootstrap percentile interval plot for LCA Information Criteria (AIC, BIC, CAIC, SABIC).
 
-    Displays observed sample point estimates (theta_hat) alongside 95%
-    parametric bootstrap confidence interval bands ([ci_low, ci_high])
+    Displays observed sample point estimates (theta_hat) alongside parametric
+    bootstrap percentile interval bands ([ci_low, ci_high]) derived dynamically
+    from ``ci_df['alpha']`` (default 0.05 -> 95%, 2.5th–97.5th refit quantiles)
     exclusively for information criteria metrics on a compatible scale.
 
     Args:
@@ -622,7 +920,13 @@ def bootstrap_metrics_ic_plot(
             f"None of the information criteria metrics {ic_allowed} found with valid data in ci_df."
         )
 
-    header_label = _format_bootstrap_ci_header(bootstrap_type_label)
+    meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
+    quality_note = _format_ci_quality_note(ci_df, metrics=metrics)
+    header_label = _format_bootstrap_ci_header(
+        bootstrap_type_label,
+        conf_label=meta["conf_label"],
+        is_uniform=meta["is_uniform"],
+    )
     metrics_str = ", ".join(metrics)
     title = (
         f"Information Criteria ({metrics_str}) — {header_label}"
@@ -632,11 +936,17 @@ def bootstrap_metrics_ic_plot(
         return _bootstrap_metrics_ci_plotly(
             ci_df, x_col, metrics, title, xaxis_title, height, width,
             yaxis_title=yaxis_title,
+            meta=meta,
+            is_ic=True,
+            quality_note=quality_note,
         )
     elif backend == "matplotlib":
         return _bootstrap_metrics_ci_matplotlib(
             ci_df, x_col, metrics, title, xaxis_title, height, width,
             yaxis_title=yaxis_title,
+            meta=meta,
+            is_ic=True,
+            quality_note=quality_note,
         )
     else:
         raise ValueError(
@@ -649,7 +959,7 @@ def bootstrap_metrics_entropy_plot(
     x_col: str = "n_clusters",
     metrics: Optional[List[str]] = None,
     xaxis_title: str = "Number of Classes (k)",
-    bootstrap_type_label: str = "Parametric",
+    bootstrap_type_label: str = "Parametric Percentile",
     reorder: Optional[dict] = None,
     height: int = 680,
     width: int = 920,
@@ -661,7 +971,8 @@ def bootstrap_metrics_entropy_plot(
     Because absolute Shannon entropy (0 to N*ln(k)) and relative entropy
     (bounded in [0, 1]) have incompatible scales, this visualization uses
     two independent panels with separate, clearly labeled Y-axes without
-    normalizing or distorting the statistical values.
+    normalizing or distorting the statistical values. Confidence level is
+    derived dynamically from ``ci_df['alpha']`` (default 0.05 -> 95%).
 
     Args:
         ci_df: DataFrame from bootstrap_ci_stepmix.
@@ -695,18 +1006,26 @@ def bootstrap_metrics_entropy_plot(
             f"None of the entropy metrics {entropy_allowed} found with valid data in ci_df."
         )
 
-    header_label = _format_bootstrap_ci_header(bootstrap_type_label)
+    meta = _resolve_ci_confidence_meta(ci_df, metrics=valid_metrics)
+    quality_note = _format_ci_quality_note(ci_df, metrics=valid_metrics)
+    header_label = _format_bootstrap_ci_header(
+        bootstrap_type_label,
+        conf_label=meta["conf_label"],
+        is_uniform=meta["is_uniform"],
+    )
     title = (
         f"Entropy & Relative Entropy — {header_label}"
     )
 
     if backend == "plotly":
         return _bootstrap_metrics_entropy_plotly(
-            ci_df, x_col, metrics, title, xaxis_title, height, width
+            ci_df, x_col, metrics, title, xaxis_title, height, width,
+            meta=meta, quality_note=quality_note,
         )
     elif backend == "matplotlib":
         return _bootstrap_metrics_entropy_matplotlib(
-            ci_df, x_col, metrics, title, xaxis_title, height, width
+            ci_df, x_col, metrics, title, xaxis_title, height, width,
+            meta=meta, quality_note=quality_note,
         )
     else:
         raise ValueError(
@@ -1214,21 +1533,43 @@ def _information_criteria_plotly(
 
 def _bootstrap_ci_plotly(
     df, title, xaxis_title, yaxis_title, color, height, width,
-    theta_col, lower_col, upper_col, x_col
+    theta_col, lower_col, upper_col, x_col,
+    metric: Optional[str] = None,
+    conf_label: str = "95%",
+    quantile_range: str = "2.5th–97.5th",
+    method_label: str = "Percentile",
+    is_ic: bool = False,
+    quality_note: str = "",
 ) -> go.Figure:
-    """Build Plotly bootstrap CI plot."""
+    """Build Plotly single-metric bootstrap percentile CI plot."""
     fig = go.Figure()
+    metric_name = metric or yaxis_title
 
-    # Faixa de CI
-    fig.add_trace(go.Scatter(
-        x=list(df[x_col]) + list(df[x_col])[::-1],
-        y=list(df[upper_col]) + list(df[lower_col])[::-1],
-        fill='toself',
-        fillcolor='rgba(42, 157, 143, 0.2)',
-        line=dict(color='rgba(255,255,255,0)'),
-        showlegend=False,
-        hoverinfo='skip'
-    ))
+    lo_arr = pd.to_numeric(df[lower_col], errors="coerce").to_numpy(dtype=float)
+    hi_arr = pd.to_numeric(df[upper_col], errors="coerce").to_numpy(dtype=float)
+    hover_rows = []
+    for lo, hi in zip(lo_arr, hi_arr):
+        if np.isfinite(lo) and np.isfinite(hi):
+            hover_rows.append([f"{lo:.4f}", f"{hi:.4f}", f"[{lo:.4f}, {hi:.4f}]"])
+        else:
+            hover_rows.append([
+                "Undefined",
+                "Undefined",
+                "Undefined (insufficient valid replicates)",
+            ])
+
+    # Faixa de CI (somente segmentos com limites finitos)
+    for x_seg, lo_seg, hi_seg in _iter_finite_ci_segments(df, x_col, lower_col, upper_col):
+        x_list = x_seg.tolist()
+        fig.add_trace(go.Scatter(
+            x=x_list + x_list[::-1],
+            y=hi_seg.tolist() + lo_seg.tolist()[::-1],
+            fill='toself',
+            fillcolor=_hex_to_rgba(color, 0.25),
+            line=dict(color=_hex_to_rgba(color, 0.85), width=1.2, dash='dash'),
+            showlegend=False,
+            hoverinfo='skip'
+        ))
 
     # Pontos observados
     fig.add_trace(go.Scatter(
@@ -1238,11 +1579,31 @@ def _bootstrap_ci_plotly(
         line=dict(color=color, width=2),
         marker=dict(size=10),
         name='Observed',
-        hovertemplate='k: %{x}<br>Value: %{y:.4f}<extra></extra>'
+        customdata=hover_rows,
+        hovertemplate=(
+            f'<b>{metric_name}</b><br>{xaxis_title}: %{{x}}'
+            '<br>Observed Estimate (θ̂): %{y:.4f}'
+            f'<br>Confidence Level: {conf_label} ({quantile_range} quantiles)'
+            f'<br>CI Method: {method_label}'
+            '<br>Lower CI Bound: %{customdata[0]}'
+            '<br>Upper CI Bound: %{customdata[1]}'
+            '<br>Interval: %{customdata[2]}'
+            '<extra></extra>'
+        ),
     ))
 
+    meta = {
+        "is_uniform": True,
+        "conf_label": conf_label,
+        "quantile_range": quantile_range,
+        "method_label": method_label,
+    }
+    subtitle = _build_bootstrap_interpretation_note(
+        meta, is_ic=is_ic, is_entropy=(metric_name in {"entropy", "relative_entropy"}),
+        quality_note=quality_note,
+    )
     fig.update_layout(
-        title=title,
+        title=dict(text=f"{title}<br><sup>{subtitle}</sup>"),
         xaxis_title=xaxis_title,
         yaxis_title=yaxis_title,
         height=height,
@@ -1282,20 +1643,19 @@ def _selection_rate_plotly(
     return fig
 
 
-_BOOTSTRAP_INTERPRETATION_NOTE = (
-    "Solid line + marker = Observed sample point estimate (θ̂); "
-    "Shaded band + dashed bounds = 95% Parametric Bootstrap (Bias-Corrected) Confidence Interval [ci_low, ci_high]. "
-    "Parametric bootstrap resamples from the fitted model and may not enclose θ̂."
-)
-
-
 def _bootstrap_metrics_ci_plotly(
     ci_df, x_col, metrics, title, xaxis_title, height, width,
     yaxis_title: str = "Value",
+    meta: Optional[dict] = None,
+    is_ic: bool = False,
+    quality_note: str = "",
 ) -> go.Figure:
-    """Build Plotly consolidated bootstrap CI plot with high-contrast CI bands and explicit labeling."""
+    """Build Plotly consolidated bootstrap CI plot with high-contrast percentile bands and dynamic confidence-level labeling."""
     COLORS  = ['#2a9d8f', '#e76f51', '#264653', '#d97706', '#d95f02', '#8338ec']
     SYMBOLS = ['circle', 'square', 'diamond', 'triangle-up', 'cross', 'star']
+
+    if meta is None:
+        meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
 
     fig = go.Figure()
 
@@ -1309,43 +1669,61 @@ def _bootstrap_metrics_ci_plotly(
         sub = sub.sort_values(x_col)
         color  = COLORS[i % len(COLORS)]
         symbol = SYMBOLS[i % len(SYMBOLS)]
+        m_meta = meta["per_metric"].get(metric, {
+            "conf_label": meta["conf_label"],
+            "method_label": meta["method_label"],
+        })
+        m_conf = m_meta["conf_label"]
+        m_method = m_meta["method_label"]
 
         x_vals = sub[x_col].tolist()
-        ci_low_vals = sub['ci_low'].tolist()
-        ci_high_vals = sub['ci_high'].tolist()
-        custom_ci = np.column_stack([sub['ci_low'].values, sub['ci_high'].values])
+        lo_arr = pd.to_numeric(sub['ci_low'], errors='coerce').to_numpy(dtype=float)
+        hi_arr = pd.to_numeric(sub['ci_high'], errors='coerce').to_numpy(dtype=float)
+        ci_hover = _format_ci_hover_strings(lo_arr, hi_arr)
 
-        # High-contrast 95% Parametric Bootstrap CI band with dashed boundaries
-        fig.add_trace(go.Scatter(
-            x=x_vals + x_vals[::-1],
-            y=ci_high_vals + ci_low_vals[::-1],
-            fill='toself',
-            fillcolor=_hex_to_rgba(color, 0.30),
-            line=dict(color=_hex_to_rgba(color, 0.85), width=1.5, dash='dash'),
-            showlegend=False,
-            hoverinfo='skip',
-        ))
+        # High-contrast Parametric Bootstrap Percentile CI band (finite segments only)
+        for x_seg, lo_seg, hi_seg in _iter_finite_ci_segments(sub, x_col):
+            x_seg_list = x_seg.tolist()
+            fig.add_trace(go.Scatter(
+                x=x_seg_list + x_seg_list[::-1],
+                y=hi_seg.tolist() + lo_seg.tolist()[::-1],
+                fill='toself',
+                fillcolor=_hex_to_rgba(color, 0.30),
+                line=dict(color=_hex_to_rgba(color, 0.85), width=1.5, dash='dash'),
+                showlegend=False,
+                hoverinfo='skip',
+            ))
 
         # Observed sample point estimate line + markers
+        trace_name = metric if meta["is_uniform"] else f"{metric} ({m_conf})"
         fig.add_trace(go.Scatter(
             x=x_vals,
             y=sub['theta_hat'].tolist(),
             mode='lines+markers',
-            name=metric,
-            customdata=custom_ci,
+            name=trace_name,
+            customdata=ci_hover,
             line=dict(color=color, width=2.4),
             marker=dict(color=color, size=9, symbol=symbol),
             hovertemplate=(
                 f'<b>{metric}</b><br>{xaxis_title}: %{{x}}'
                 '<br>Observed Point Estimate (θ̂): %{y:.3f}'
-                '<br>95% Parametric Bootstrap CI: [%{customdata[0]:.3f}, %{customdata[1]:.3f}]'
+                f'<br>{m_conf} Parametric Bootstrap CI ({m_method}): %{{customdata}}'
                 '<extra></extra>'
             ),
         ))
 
+    subtitle = _build_bootstrap_interpretation_note(
+        meta, is_ic=is_ic, is_entropy=False, quality_note=quality_note
+    )
+    legend_ci_desc = (
+        f"{meta['conf_label']} Parametric Bootstrap CI ({meta['method_label']})"
+        if meta["is_uniform"]
+        else f"Mixed-Level Parametric Bootstrap CIs ({meta['method_label']})"
+    )
+
     fig.update_layout(
         title=dict(
-            text=f"{title}<br><sup>{_BOOTSTRAP_INTERPRETATION_NOTE}</sup>",
+            text=f"{title}<br><sup>{subtitle}</sup>",
         ),
         xaxis_title=xaxis_title,
         yaxis_title=yaxis_title,
@@ -1357,7 +1735,7 @@ def _bootstrap_metrics_ci_plotly(
             title=(
                 'Metric<br>'
                 '<sup>Solid line/marker: Observed point estimate (θ̂)<br>'
-                'Shaded band + dashed border: 95% Parametric Bootstrap CI</sup>'
+                f'Shaded band + dashed border: {legend_ci_desc}</sup>'
             ),
             font=dict(size=10),
         ),
@@ -1369,10 +1747,19 @@ def _bootstrap_metrics_ci_plotly(
 
 
 def _bootstrap_metrics_entropy_plotly(
-    ci_df, x_col, metrics, title, xaxis_title, height, width
+    ci_df, x_col, metrics, title, xaxis_title, height, width,
+    meta: Optional[dict] = None,
+    quality_note: str = "",
 ) -> go.Figure:
     """Build two-panel Plotly figure for entropy and relative_entropy with independent Y-axes."""
     from plotly.subplots import make_subplots
+
+    if meta is None:
+        meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
+
+    ent_conf = meta["per_metric"].get("entropy", meta)["conf_label"]
+    rel_conf = meta["per_metric"].get("relative_entropy", meta)["conf_label"]
+    method_lbl = meta["method_label"]
 
     PANEL_CONFIG = {
         "entropy": {
@@ -1380,9 +1767,10 @@ def _bootstrap_metrics_entropy_plotly(
             "color": "#d95f02",
             "symbol": "cross",
             "ylabel": "Absolute Entropy (entropy)",
+            "conf_label": ent_conf,
             "panel_title": (
                 "Absolute Shannon Entropy (entropy) — "
-                "Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI"
+                f"Observed Point Estimate (θ̂) vs. {ent_conf} Parametric Bootstrap CI ({method_lbl})"
             ),
         },
         "relative_entropy": {
@@ -1390,9 +1778,10 @@ def _bootstrap_metrics_entropy_plotly(
             "color": "#8338ec",
             "symbol": "star",
             "ylabel": "Relative Entropy (relative_entropy) [0–1]",
+            "conf_label": rel_conf,
             "panel_title": (
                 "Relative Entropy (relative_entropy, scaled 0–1) — "
-                "Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI"
+                f"Observed Point Estimate (θ̂) vs. {rel_conf} Parametric Bootstrap CI ({method_lbl})"
             ),
         },
     }
@@ -1420,39 +1809,43 @@ def _bootstrap_metrics_entropy_plotly(
 
         sub = sub.sort_values(x_col)
         x_vals = sub[x_col].tolist()
-        ci_low_vals = sub['ci_low'].tolist()
-        ci_high_vals = sub['ci_high'].tolist()
-        custom_ci = np.column_stack([sub['ci_low'].values, sub['ci_high'].values])
+        lo_arr = pd.to_numeric(sub['ci_low'], errors='coerce').to_numpy(dtype=float)
+        hi_arr = pd.to_numeric(sub['ci_high'], errors='coerce').to_numpy(dtype=float)
+        ci_hover = _format_ci_hover_strings(lo_arr, hi_arr)
+        m_conf = cfg["conf_label"]
 
-        # High-contrast 95% Parametric Bootstrap CI band with dashed boundaries
-        fig.add_trace(
-            go.Scatter(
-                x=x_vals + x_vals[::-1],
-                y=ci_high_vals + ci_low_vals[::-1],
-                fill='toself',
-                fillcolor=_hex_to_rgba(cfg["color"], 0.30),
-                line=dict(color=_hex_to_rgba(cfg["color"], 0.85), width=1.5, dash='dash'),
-                showlegend=False,
-                hoverinfo='skip',
-            ),
-            row=cfg["row"],
-            col=1,
-        )
+        # High-contrast Parametric Bootstrap Percentile CI band (finite segments only)
+        for x_seg, lo_seg, hi_seg in _iter_finite_ci_segments(sub, x_col):
+            x_seg_list = x_seg.tolist()
+            fig.add_trace(
+                go.Scatter(
+                    x=x_seg_list + x_seg_list[::-1],
+                    y=hi_seg.tolist() + lo_seg.tolist()[::-1],
+                    fill='toself',
+                    fillcolor=_hex_to_rgba(cfg["color"], 0.30),
+                    line=dict(color=_hex_to_rgba(cfg["color"], 0.85), width=1.5, dash='dash'),
+                    showlegend=False,
+                    hoverinfo='skip',
+                ),
+                row=cfg["row"],
+                col=1,
+            )
 
         # Observed sample point estimate line + markers
+        trace_name = metric if meta["is_uniform"] else f"{metric} ({m_conf})"
         fig.add_trace(
             go.Scatter(
                 x=x_vals,
                 y=sub['theta_hat'].tolist(),
                 mode='lines+markers',
-                name=metric,
-                customdata=custom_ci,
+                name=trace_name,
+                customdata=ci_hover,
                 line=dict(color=cfg["color"], width=2.4),
                 marker=dict(color=cfg["color"], size=9, symbol=cfg["symbol"]),
                 hovertemplate=(
                     f'<b>{metric}</b><br>{xaxis_title}: %{{x}}'
                     '<br>Observed Point Estimate (θ̂): %{y:.3f}'
-                    '<br>95% Parametric Bootstrap CI: [%{customdata[0]:.3f}, %{customdata[1]:.3f}]'
+                    f'<br>{m_conf} Parametric Bootstrap CI ({method_lbl}): %{{customdata}}'
                     '<extra></extra>'
                 ),
             ),
@@ -1467,9 +1860,18 @@ def _bootstrap_metrics_entropy_plotly(
         fig.update_xaxes(tickmode='array', tickvals=all_k, row=1, col=1)
         fig.update_xaxes(tickmode='array', tickvals=all_k, row=2, col=1)
 
+    subtitle = _build_bootstrap_interpretation_note(
+        meta, is_ic=False, is_entropy=True, quality_note=quality_note
+    )
+    legend_ci_desc = (
+        f"{meta['conf_label']} Parametric Bootstrap CI ({method_lbl})"
+        if meta["is_uniform"]
+        else f"Mixed-Level Parametric Bootstrap CIs ({method_lbl})"
+    )
+
     fig.update_layout(
         title=dict(
-            text=f"{title}<br><sup>{_BOOTSTRAP_INTERPRETATION_NOTE}</sup>",
+            text=f"{title}<br><sup>{subtitle}</sup>",
         ),
         height=height,
         width=width,
@@ -1479,7 +1881,7 @@ def _bootstrap_metrics_entropy_plotly(
             title=(
                 'Metric<br>'
                 '<sup>Solid line/marker: Observed point estimate (θ̂)<br>'
-                'Shaded band + dashed border: 95% Parametric Bootstrap CI</sup>'
+                f'Shaded band + dashed border: {legend_ci_desc}</sup>'
             ),
             font=dict(size=10),
         ),
@@ -1973,15 +2375,30 @@ def _grid_search_metric_plot_matplotlib(
 
 def _bootstrap_ci_matplotlib(
     df, title, xaxis_title, yaxis_title, color, height, width,
-    theta_col, lower_col, upper_col, x_col
+    theta_col, lower_col, upper_col, x_col,
+    metric: Optional[str] = None,
+    conf_label: str = "95%",
+    quantile_range: str = "2.5th–97.5th",
+    method_label: str = "Percentile",
+    is_ic: bool = False,
+    quality_note: str = "",
 ) -> plt.Figure:
-    """Build Matplotlib bootstrap CI plot."""
+    """Build Matplotlib single-metric bootstrap percentile CI plot."""
     fig, ax = plt.subplots(figsize=(width/100, height/100))
 
-    ax.fill_between(
-        df[x_col], df[lower_col], df[upper_col],
-        alpha=0.2, color=color, label='95% CI'
-    )
+    ci_segments = _iter_finite_ci_segments(df, x_col, lower_col, upper_col)
+    for seg_idx, (x_seg, lo_seg, hi_seg) in enumerate(ci_segments):
+        lbl = f'{conf_label} {method_label} CI' if seg_idx == 0 else '_nolegend_'
+        if len(x_seg) >= 2:
+            ax.fill_between(
+                x_seg, lo_seg, hi_seg,
+                alpha=0.25, color=color, label=lbl
+            )
+        else:
+            ax.vlines(
+                x_seg[0], lo_seg[0], hi_seg[0],
+                color=color, linewidth=3, alpha=0.5, label=lbl
+            )
     ax.plot(
         df[x_col], df[theta_col],
         'o-', color=color, linewidth=2, markersize=8, label='Observed'
@@ -1995,7 +2412,21 @@ def _bootstrap_ci_matplotlib(
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
 
-    fig.tight_layout()
+    meta = {
+        "is_uniform": True,
+        "conf_label": conf_label,
+        "quantile_range": quantile_range,
+        "method_label": method_label,
+    }
+    footnote = _build_bootstrap_footnote(
+        meta, is_ic=is_ic, is_entropy=(metric in {"entropy", "relative_entropy"}),
+        quality_note=quality_note,
+    )
+    fig.text(
+        0.5, 0.01, footnote,
+        ha="center", va="bottom", fontsize=7.5, style="italic", color="#333333",
+    )
+    fig.tight_layout(rect=[0, 0.05, 1, 1])
     return fig
 
 
@@ -2028,10 +2459,16 @@ def _selection_rate_plot_matplotlib(
 def _bootstrap_metrics_ci_matplotlib(
     ci_df, x_col, metrics, title, xaxis_title, height, width,
     yaxis_title: str = "Value",
+    meta: Optional[dict] = None,
+    is_ic: bool = False,
+    quality_note: str = "",
 ) -> plt.Figure:
-    """Build Matplotlib consolidated bootstrap CI plot with high-contrast CI bands and explicit labeling."""
+    """Build Matplotlib consolidated bootstrap CI plot with high-contrast percentile bands and dynamic confidence-level labeling."""
     COLORS  = ['#2a9d8f', '#e76f51', '#264653', '#d97706', '#d95f02', '#8338ec']
     MARKERS = ['o', 's', 'D', '^', 'P', '*']
+
+    if meta is None:
+        meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
 
     fig, ax = plt.subplots(figsize=(width / 100, height / 100))
 
@@ -2045,43 +2482,73 @@ def _bootstrap_metrics_ci_matplotlib(
         sub    = sub.sort_values(x_col)
         color  = COLORS[i % len(COLORS)]
         marker = MARKERS[i % len(MARKERS)]
+        m_meta = meta["per_metric"].get(metric, {
+            "conf_label": meta["conf_label"],
+            "method_label": meta["method_label"],
+        })
+        m_conf = m_meta["conf_label"]
+        m_method = m_meta["method_label"]
 
         # 1. Observed sample point estimate line + markers (plotted first so ax.get_lines() starts with theta_hat)
+        line_label = metric if meta["is_uniform"] else f"{metric} ({m_conf})"
         ax.plot(
             sub[x_col], sub['theta_hat'],
             color=color, linewidth=2.2, marker=marker,
-            markersize=7, zorder=4, label=metric,
+            markersize=7, zorder=4, label=line_label,
         )
-        # 2. High-contrast 95% Parametric Bootstrap CI shaded band + dashed boundaries
-        ax.fill_between(
-            sub[x_col], sub['ci_low'], sub['ci_high'],
-            alpha=0.30, facecolor=color, edgecolor=color,
-            linewidth=1.3, linestyle='--', zorder=2,
-            label=f"{metric} — 95% Parametric Bootstrap CI",
-        )
-        ax.plot(
-            sub[x_col], sub['ci_low'],
-            color=color, linewidth=1.2, linestyle='--', alpha=0.85,
-            zorder=3, label=f"_{metric}_ci_low",
-        )
-        ax.plot(
-            sub[x_col], sub['ci_high'],
-            color=color, linewidth=1.2, linestyle='--', alpha=0.85,
-            zorder=3, label=f"_{metric}_ci_high",
-        )
+        # 2. High-contrast Parametric Bootstrap Percentile CI shaded band + dashed boundaries (finite segments only)
+        ci_segments = _iter_finite_ci_segments(sub, x_col)
+        for seg_idx, (x_seg, lo_seg, hi_seg) in enumerate(ci_segments):
+            band_label = (
+                f"{metric} — {m_conf} Parametric Bootstrap CI ({m_method})"
+                if seg_idx == 0 else "_nolegend_"
+            )
+            ax.fill_between(
+                x_seg, lo_seg, hi_seg,
+                alpha=0.30, facecolor=color, edgecolor=color,
+                linewidth=1.3, linestyle='--', zorder=2,
+                label=band_label,
+            )
+            if len(x_seg) >= 2:
+                ax.plot(
+                    x_seg, lo_seg,
+                    color=color, linewidth=1.2, linestyle='--', alpha=0.85,
+                    zorder=3, label=f"_{metric}_ci_low",
+                )
+                ax.plot(
+                    x_seg, hi_seg,
+                    color=color, linewidth=1.2, linestyle='--', alpha=0.85,
+                    zorder=3, label=f"_{metric}_ci_high",
+                )
+            elif hi_seg[0] > lo_seg[0]:
+                ax.vlines(
+                    x_seg[0], lo_seg[0], hi_seg[0],
+                    color=color, linewidth=1.5, linestyle='--', alpha=0.85,
+                    zorder=3,
+                )
 
     if all_k:
         ax.set_xticks(all_k)
     ax.set_xlabel(xaxis_title)
     ax.set_ylabel(yaxis_title)
+    ci_phrase = (
+        f"{meta['conf_label']} Parametric Bootstrap CI, {meta['method_label']}"
+        if meta["is_uniform"]
+        else f"Mixed-Level Parametric Bootstrap CIs, {meta['method_label']}"
+    )
+    legend_ci_phrase = (
+        f"{meta['conf_label']} Parametric Bootstrap CI ({meta['method_label']})"
+        if meta["is_uniform"]
+        else f"Mixed-Level Parametric Bootstrap CIs ({meta['method_label']})"
+    )
     ax.set_title(
         f"{title}\n"
         f"(Solid line + marker = Observed sample point estimate θ̂; "
-        f"Shaded band + dashed bounds = 95% Parametric Bootstrap CI)",
+        f"Shaded band + dashed bounds = {ci_phrase})",
         fontsize=10.5,
     )
     ax.legend(
-        title="Metric: Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI",
+        title=f"Metric: Observed Point Estimate (θ̂) vs. {legend_ci_phrase}",
         title_fontsize=8.5,
         fontsize=8,
         loc="best",
@@ -2090,46 +2557,59 @@ def _bootstrap_metrics_ci_matplotlib(
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
 
+    footnote = _build_bootstrap_footnote(
+        meta, is_ic=is_ic, is_entropy=False, quality_note=quality_note
+    )
     fig.text(
         0.5,
         0.01,
-        "Note: Point estimates (θ̂) are evaluated on the observed sample; "
-        "95% parametric bootstrap (bias-corrected, BC) CIs reflect refitted synthetic samples and may not enclose θ̂.",
+        footnote,
         ha="center",
         va="bottom",
-        fontsize=8,
+        fontsize=7.5,
         style="italic",
         color="#333333",
     )
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
+    fig.tight_layout(rect=[0, 0.05, 1, 1])
     return fig
 
 
 def _bootstrap_metrics_entropy_matplotlib(
-    ci_df, x_col, metrics, title, xaxis_title, height, width
+    ci_df, x_col, metrics, title, xaxis_title, height, width,
+    meta: Optional[dict] = None,
+    quality_note: str = "",
 ) -> plt.Figure:
     """Build two-panel Matplotlib figure for entropy and relative_entropy with independent Y-axes."""
+    if meta is None:
+        meta = _resolve_ci_confidence_meta(ci_df, metrics=metrics)
+
+    ent_conf = meta["per_metric"].get("entropy", meta)["conf_label"]
+    rel_conf = meta["per_metric"].get("relative_entropy", meta)["conf_label"]
+    method_lbl = meta["method_label"]
+
     PANEL_CONFIG = [
         (
             "entropy",
             "#d95f02",
             "P",
             "Absolute Entropy (entropy)",
-            "Absolute Shannon Entropy (entropy) — Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI",
+            ent_conf,
+            f"Absolute Shannon Entropy (entropy) — Observed Point Estimate (θ̂) vs. {ent_conf} Parametric Bootstrap CI ({method_lbl})",
         ),
         (
             "relative_entropy",
             "#8338ec",
             "*",
             "Relative Entropy (relative_entropy) [0–1]",
-            "Relative Entropy (relative_entropy, scaled 0–1) — Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI",
+            rel_conf,
+            f"Relative Entropy (relative_entropy, scaled 0–1) — Observed Point Estimate (θ̂) vs. {rel_conf} Parametric Bootstrap CI ({method_lbl})",
         ),
     ]
 
     fig, axes = plt.subplots(2, 1, figsize=(width / 100, height / 100), sharex=True)
     all_k = sorted(ci_df[x_col].dropna().unique().tolist()) if x_col in ci_df.columns else []
 
-    for ax, (metric, color, marker, ylabel, panel_title) in zip(axes, PANEL_CONFIG):
+    for ax, (metric, color, marker, ylabel, m_conf, panel_title) in zip(axes, PANEL_CONFIG):
         if metric in metrics:
             sub = ci_df[ci_df['metric'] == metric].dropna(subset=['theta_hat']).copy()
             if not sub.empty:
@@ -2140,25 +2620,38 @@ def _bootstrap_metrics_entropy_matplotlib(
                     color=color, linewidth=2.2, marker=marker,
                     markersize=7, zorder=4, label=metric,
                 )
-                # 2. High-contrast 95% Parametric Bootstrap CI shaded band + dashed boundaries
-                ax.fill_between(
-                    sub[x_col], sub['ci_low'], sub['ci_high'],
-                    alpha=0.30, facecolor=color, edgecolor=color,
-                    linewidth=1.3, linestyle='--', zorder=2,
-                    label=f"{metric} — 95% Parametric Bootstrap CI",
-                )
-                ax.plot(
-                    sub[x_col], sub['ci_low'],
-                    color=color, linewidth=1.2, linestyle='--', alpha=0.85,
-                    zorder=3, label=f"_{metric}_ci_low",
-                )
-                ax.plot(
-                    sub[x_col], sub['ci_high'],
-                    color=color, linewidth=1.2, linestyle='--', alpha=0.85,
-                    zorder=3, label=f"_{metric}_ci_high",
-                )
+                # 2. High-contrast Parametric Bootstrap Percentile CI shaded band + dashed boundaries (finite segments only)
+                ci_segments = _iter_finite_ci_segments(sub, x_col)
+                for seg_idx, (x_seg, lo_seg, hi_seg) in enumerate(ci_segments):
+                    band_label = (
+                        f"{metric} — {m_conf} Parametric Bootstrap CI ({method_lbl})"
+                        if seg_idx == 0 else "_nolegend_"
+                    )
+                    ax.fill_between(
+                        x_seg, lo_seg, hi_seg,
+                        alpha=0.30, facecolor=color, edgecolor=color,
+                        linewidth=1.3, linestyle='--', zorder=2,
+                        label=band_label,
+                    )
+                    if len(x_seg) >= 2:
+                        ax.plot(
+                            x_seg, lo_seg,
+                            color=color, linewidth=1.2, linestyle='--', alpha=0.85,
+                            zorder=3, label=f"_{metric}_ci_low",
+                        )
+                        ax.plot(
+                            x_seg, hi_seg,
+                            color=color, linewidth=1.2, linestyle='--', alpha=0.85,
+                            zorder=3, label=f"_{metric}_ci_high",
+                        )
+                    elif hi_seg[0] > lo_seg[0]:
+                        ax.vlines(
+                            x_seg[0], lo_seg[0], hi_seg[0],
+                            color=color, linewidth=1.5, linestyle='--', alpha=0.85,
+                            zorder=3,
+                        )
                 ax.legend(
-                    title="Observed Point Estimate (θ̂) vs. 95% Parametric Bootstrap CI",
+                    title=f"Observed Point Estimate (θ̂) vs. {m_conf} Parametric Bootstrap CI ({method_lbl})",
                     title_fontsize=8,
                     loc='best',
                     fontsize=8,
@@ -2177,18 +2670,20 @@ def _bootstrap_metrics_entropy_matplotlib(
             axes[-1].set_xlim(min(all_k) - pad, max(all_k) + pad)
     axes[-1].set_xlabel(xaxis_title)
     fig.suptitle(title, fontsize=11.5)
+    footnote = _build_bootstrap_footnote(
+        meta, is_ic=False, is_entropy=True, quality_note=quality_note
+    )
     fig.text(
         0.5,
         0.01,
-        "Note: Point estimates (θ̂) are evaluated on the observed sample; "
-        "95% parametric bootstrap (bias-corrected, BC) CIs reflect refitted synthetic samples and may not enclose θ̂ (relative_entropy undefined at k=1).",
+        footnote,
         ha="center",
         va="bottom",
-        fontsize=8,
+        fontsize=7.5,
         style="italic",
         color="#333333",
     )
-    fig.tight_layout(rect=[0, 0.04, 1, 0.96])
+    fig.tight_layout(rect=[0, 0.05, 1, 0.96])
     return fig
 
 def _calibration_with_ci_matplotlib(

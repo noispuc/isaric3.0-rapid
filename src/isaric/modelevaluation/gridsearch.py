@@ -3,7 +3,7 @@ Grid search for the RAPID methodology.
 
 This module provides grid search functions and LCA-specific bootstrap
 routines. The generic grid search works with any estimator following
-the sklearn API. LCA bootstrap functions (BLRT, bias-corrected CI,
+the sklearn API. LCA bootstrap functions (BLRT, percentile bootstrap CI,
 selection rate) are housed here because they are part of the class
 enumeration process, not model assumption checks.
 
@@ -15,7 +15,7 @@ Generic Grid Search:
 LCA Bootstrap (StepMix):
 - bootstrap_stepmix: Parametric bootstrap for a single StepMix model.
 - bootstrap_lrt_stepmix: Bootstrapped LRT p-value (k vs k-1).
-- bootstrap_ci_stepmix: Bias-corrected bootstrap CI per metric.
+- bootstrap_ci_stepmix: Percentile bootstrap interval per metric.
 - bootstrap_selection_rate: Bootstrap selection rate per metric and k.
 - bootstrap_lrt_lca: High-level BLRT using stepmix native API.
 """
@@ -492,7 +492,8 @@ def bootstrap_stepmix(
         DataFrame with one row per succeeded repetition, columns:
         LL, AIC, BIC, CAIC, SABIC, entropy, relative_entropy,
         n_par, n, ncomp, converged. Replicate accounting metadata is attached
-        in `df.attrs` (`n_requested`, `n_succeeded`, `n_failed`).
+        in `df.attrs` (`n_requested`, `n_succeeded`, `n_failed`,
+        `n_converged`, `n_non_converged`).
     """
     from sklearn.utils.validation import check_is_fitted
 
@@ -542,26 +543,26 @@ def bootstrap_stepmix(
         )
         try:
             estimator_rep.fit(X_rep, Y_rep)
+            avg_ll = estimator_rep.score(X_rep, Y_rep)
+            ll = avg_ll * n_samples
+            npar = estimator_rep.n_parameters
+            ncomp = estimator_rep.n_components
+
+            aic = -2 * avg_ll * n_samples + 2 * npar
+            bic = -2 * avg_ll * n_samples + npar * np.log(n_samples)
+            caic = -2 * avg_ll * n_samples + npar * (np.log(n_samples) + 1)
+            sabic = -2 * avg_ll * n_samples + npar * np.log(
+                n_samples * ((n_samples + 2) / 24)
+            )
+            entropy = estimator_rep.entropy(X_rep)
+            rel_entropy = (
+                1 - entropy / (n_samples * np.log(ncomp))
+                if ncomp > 1 else np.nan
+            )
+            converged = bool(getattr(estimator_rep, 'converged_', True))
         except Exception:
             n_failed += 1
             continue
-
-        avg_ll = estimator_rep.score(X_rep, Y_rep)
-        ll = avg_ll * n_samples
-        npar = estimator_rep.n_parameters
-        ncomp = estimator_rep.n_components
-
-        aic = -2 * avg_ll * n_samples + 2 * npar
-        bic = -2 * avg_ll * n_samples + npar * np.log(n_samples)
-        caic = -2 * avg_ll * n_samples + npar * (np.log(n_samples) + 1)
-        sabic = -2 * avg_ll * n_samples + npar * np.log(
-            n_samples * ((n_samples + 2) / 24)
-        )
-        entropy = estimator_rep.entropy(X_rep)
-        rel_entropy = (
-            1 - entropy / (n_samples * np.log(ncomp))
-            if ncomp > 1 else np.nan
-        )
 
         ll_buffer.append(ll)
         aic_buffer.append(aic)
@@ -570,7 +571,7 @@ def bootstrap_stepmix(
         sabic_buffer.append(sabic)
         entropy_buffer.append(entropy)
         rel_entropy_buffer.append(rel_entropy)
-        conv_buffer.append(estimator_rep.converged_)
+        conv_buffer.append(converged)
 
         if progress_bar and (rep + 1) % 10 == 0:
             print(f"  Bootstrap {rep + 1}/{n_bootstrap}")
@@ -588,9 +589,13 @@ def bootstrap_stepmix(
         'ncomp': ncomp,
         'converged': conv_buffer,
     })
+    n_succeeded = int(len(ll_buffer))
+    n_converged = int(sum(bool(c) for c in conv_buffer))
     df.attrs['n_requested'] = int(n_bootstrap)
-    df.attrs['n_succeeded'] = int(len(ll_buffer))
+    df.attrs['n_succeeded'] = n_succeeded
     df.attrs['n_failed'] = int(n_failed)
+    df.attrs['n_converged'] = n_converged
+    df.attrs['n_non_converged'] = int(n_succeeded - n_converged)
     return df
 
 
@@ -1030,86 +1035,383 @@ def bootstrap_ci_stepmix(
     stats_bootstrap,
     X,
     metrics=None,
-    alpha: float = 0.05
+    alpha: float = 0.05,
+    method: str = "percentile",
+    quantile_method: str = "linear",
+    require_converged: bool = True,
+    min_valid_replicates: Optional[int] = None,
+    min_valid_rate: float = 0.70,
 ):
     """
-    Compute bias-corrected bootstrap confidence intervals (BC).
+    Compute percentile bootstrap intervals for StepMix LCA fit and entropy metrics.
 
-    For each metric, computes the observed value theta_hat, the bias
-    correction z0, and the BC confidence interval [ci_low, ci_high].
+    For each metric, evaluates the observed sample statistic ``theta_hat`` on
+    ``fitted_estimator`` and computes the ``100 * (1 - alpha)%`` percentile
+    interval from valid, finite (and by default converged) bootstrap refit
+    replicates ``theta_star``:
 
-    Adapted from Adjbootstrap10.py (_ci_boot function).
+    - ``ci_low = np.quantile(theta_star, alpha / 2, method=quantile_method)``
+    - ``ci_high = np.quantile(theta_star, 1 - alpha / 2, method=quantile_method)``
+
+    Methodology & Statistical Notes (Phase 3B.2):
+    - Uses NumPy's ``method="linear"`` (Hyndman & Fan Type 7) linear quantile
+      interpolation by default, which is exact (up to floating-point rounding)
+      under decreasing affine transformations. Consequently, for ``k > 1``,
+      absolute posterior entropy ``E`` and relative entropy
+      ``R = 1 - E / (N * log(k))`` evaluated on the exact same replicate set
+      satisfy ``CI_low(R) = 1 - CI_high(E) / (N * log(k))`` and
+      ``CI_high(R) = 1 - CI_low(E) / (N * log(k))``.
+    - Replaces the legacy Bias-Corrected (BC) implementation, which suffered
+      from ``z0`` boundary saturation/clipping and asymmetric ``floor``/``ceil``
+      rank indexing.
+    - These intervals summarize the parametric bootstrap refit distribution of
+      information criteria and entropy metrics; they are not artificially
+      widened or truncated to enclose ``theta_hat``, and their nominal level
+      does not imply exact frequentist parameter coverage under model
+      misspecification.
+    - Replicate-validity gate (computational viability + selective-failure guard):
+      requires ``n_requested >= 2`` and
+      ``n_valid >= effective_min_valid = max(2, ceil(min_valid_rate * n_requested))``
+      (or ``max(min_valid_replicates, max(2, ceil(min_valid_rate * n_requested)))``
+      when ``min_valid_replicates`` is explicitly provided), where ``n_requested``
+      is the requested bootstrap count (not merely the length of succeeded rows).
+      When support falls below this gate, ``ci_low`` and ``ci_high`` are returned
+      as ``np.nan`` (never fabricated as ``[0, 0]`` or zero-width) with
+      ``ci_defined=False``, ``ci_quality="undefined"``, and a ``UserWarning``.
+    - Operational quality classification (distinct from frequentist coverage):
+      * ``"undefined"``: validity gate not met (``ci_defined=False``).
+      * ``"low_b_and_selective_failure"``: computable, but both low-B tail support
+        (``n_valid < ceil(2 / alpha)`` or low ``n_requested``) AND selective-failure
+        exclusions (``valid_rate < 0.90``) apply; preserves both warning signals.
+      * ``"low_b_exploratory"``: computable, but ``n_valid < ceil(2 / alpha)`` or
+        ``n_valid < 100`` (under low ``n_requested``); suitable for exploratory/smoke
+        checks only, not dependable tail inference.
+      * ``"caution_selective_failure"``: computable with sufficient tail support,
+        but ``valid_rate < 0.90`` (or exclusions reduced ``n_valid`` below 100);
+        interpret with caution for selective-failure bias.
+      * ``"adequate_replication"``: ``n_valid >= max(100, ceil(2 / alpha))`` and
+        ``valid_rate >= 0.90`` (operational threshold only; finite-bootstrap error
+        and model assumptions still apply).
+    - For ``k = 1``, ``relative_entropy`` is structurally undefined and omitted
+      from the output table.
+    - Genuinely constant bootstrap distributions (such as ``k = 1`` entropy at
+      StepMix's numerical floor) yield valid zero-width intervals without
+      artificial epsilon padding.
 
     Args:
-        fitted_estimator: Fitted StepMix instance.
-        stats_bootstrap: DataFrame from bootstrap_stepmix (one row per rep).
-        X: Binary matrix.
+        fitted_estimator: Fitted StepMix instance (never mutated).
+        stats_bootstrap: DataFrame from ``bootstrap_stepmix`` (one row per
+            succeeded replicate). Replicate accounting metadata in
+            ``stats_bootstrap.attrs`` (``n_requested``, ``n_succeeded``,
+            ``n_failed``) and the ``converged`` column are respected.
+        X: Observed binary indicator matrix (n_samples, n_features).
         metrics: List of metric column names. If None, uses
-            ['BIC', 'AIC', 'SABIC', 'CAIC', 'entropy', 'relative_entropy'].
-        alpha: Significance level (default 0.05 → 95% CI).
+            ``['BIC', 'AIC', 'SABIC', 'CAIC', 'entropy', 'relative_entropy']``.
+        alpha: Significance level in ``(0, 1)`` (default 0.05 -> 95% interval).
+        method: Bootstrap interval method. Defaults to ``"percentile"`` (only
+            supported method for LCA bootstrap intervals).
+        quantile_method: NumPy ``np.quantile`` interpolation method (default
+            ``"linear"``, Hyndman & Fan Type 7).
+        require_converged: If True (default), excludes replicates with
+            ``converged == False`` when a ``converged`` column is present.
+        min_valid_replicates: Optional explicit lower bound (>= 2) on valid
+            replicates. Combined with ``min_valid_rate`` via
+            ``max(min_valid_replicates, max(2, ceil(min_valid_rate * n_requested)))``.
+        min_valid_rate: Minimum fraction of requested replicates that must be
+            valid in ``(0, 1]`` (default 0.70, matching Phase 3B.1 BLRT).
 
     Returns:
-        DataFrame with columns: metric, theta_hat, z0, ci_low, ci_high.
+        DataFrame with backward-compatible core columns
+        ``['metric', 'theta_hat', 'z0', 'ci_low', 'ci_high']`` (with ``z0``
+        set to ``np.nan`` for percentile intervals) plus diagnostic columns
+        ``['ci_method', 'alpha', 'quantile_method', 'n_requested',
+        'n_succeeded', 'n_failed', 'n_non_converged', 'n_non_finite',
+        'n_valid', 'valid_rate', 'ci_defined', 'ci_quality']``.
     """
-    from scipy.stats import norm
+    import warnings
+    from sklearn.utils.validation import check_is_fitted
+
+    check_is_fitted(fitted_estimator)
+
+    if method != "percentile":
+        raise ValueError(
+            f"Unsupported LCA bootstrap CI method '{method}'. "
+            f"Only 'percentile' is supported for LCA bootstrap intervals "
+            f"(the legacy Bias-Corrected default was removed in Phase 3B.2 "
+            f"due to z0 boundary collapse and affine-transformation asymmetry)."
+        )
+
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float, np.floating, np.integer))
+        or not np.isfinite(alpha)
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(
+            f"alpha must be a finite float strictly between 0 and 1. Received: {alpha}"
+        )
+    alpha_f = float(alpha)
+
+    if (
+        isinstance(min_valid_rate, bool)
+        or not isinstance(min_valid_rate, (int, float, np.floating, np.integer))
+        or not np.isfinite(min_valid_rate)
+        or not (0.0 < float(min_valid_rate) <= 1.0)
+    ):
+        raise ValueError(
+            f"min_valid_rate must be a finite float in (0, 1]. Received: {min_valid_rate}"
+        )
+    min_valid_rate_f = float(min_valid_rate)
+
+    if min_valid_replicates is not None:
+        if (
+            isinstance(min_valid_replicates, bool)
+            or not isinstance(min_valid_replicates, (int, np.integer))
+            or int(min_valid_replicates) < 2
+        ):
+            raise ValueError(
+                f"min_valid_replicates must be an integer >= 2 (or None). "
+                f"Received: {min_valid_replicates}"
+            )
+        explicit_min_valid = int(min_valid_replicates)
+    else:
+        explicit_min_valid = None
 
     if metrics is None:
         metrics = ['BIC', 'AIC', 'SABIC', 'CAIC', 'entropy', 'relative_entropy']
 
-    n_rep = len(stats_bootstrap)
+    schema_cols = [
+        'metric',
+        'theta_hat',
+        'z0',
+        'ci_low',
+        'ci_high',
+        'ci_method',
+        'alpha',
+        'quantile_method',
+        'n_requested',
+        'n_succeeded',
+        'n_failed',
+        'n_non_converged',
+        'n_non_finite',
+        'n_valid',
+        'valid_rate',
+        'ci_defined',
+        'ci_quality',
+    ]
+
+    if stats_bootstrap is None:
+        stats_df = pd.DataFrame()
+    elif isinstance(stats_bootstrap, pd.DataFrame):
+        stats_df = stats_bootstrap
+    else:
+        raise ValueError(
+            f"stats_bootstrap must be a pandas DataFrame. Received: {type(stats_bootstrap).__name__}"
+        )
+
+    ncomp = int(getattr(fitted_estimator, 'n_components', 0))
+    n_samples = int(X.shape[0])
+
+    n_rows = int(len(stats_df))
+    attrs = getattr(stats_df, 'attrs', {}) or {}
+    n_failed = int(attrs.get('n_failed', 0))
+    n_succeeded = int(n_rows)
+    n_requested_attr = int(attrs.get('n_requested', n_succeeded + n_failed))
+    n_requested = max(n_requested_attr, n_succeeded + n_failed)
+
+    if 'converged' in stats_df.columns and n_rows > 0:
+        conv_mask = stats_df['converged'].fillna(False).astype(bool).to_numpy()
+    else:
+        conv_mask = np.ones(n_rows, dtype=bool)
+
+    n_non_converged = int(np.sum(~conv_mask))
+    df_eligible = stats_df.loc[conv_mask] if require_converged else stats_df
+    n_eligible = int(len(df_eligible))
+
+    # Proportional validity gate: max(2, ceil(min_valid_rate * n_requested)).
+    # For n_requested < 2, effective_min_valid is 2 so CI is guaranteed undefined.
+    rate_floor = int(np.ceil(min_valid_rate_f * n_requested)) if n_requested > 0 else 2
+    effective_min_valid = max(2, rate_floor)
+    if explicit_min_valid is not None:
+        effective_min_valid = max(explicit_min_valid, effective_min_valid)
+
+    tail_min_valid = int(np.ceil(2.0 / alpha_f))
+    adequate_min_valid = max(100, tail_min_valid)
+
+    if n_failed > 0 or (require_converged and n_non_converged > 0):
+        warnings.warn(
+            f"[LCA Bootstrap CI] k={ncomp}: excluded {n_failed} failed and "
+            f"{n_non_converged if require_converged else 0} non-converged "
+            f"replicates out of {n_requested} requested "
+            f"(eligible converged replicates={n_eligible}).",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    # Consistent joint replicate set for entropy and relative_entropy when k > 1:
+    # never drop or reorder replicates independently for one statistic.
+    joint_entropy_mask = None
+    if (
+        ncomp > 1
+        and 'entropy' in df_eligible.columns
+        and 'relative_entropy' in df_eligible.columns
+    ):
+        e_arr = pd.to_numeric(df_eligible['entropy'], errors='coerce').to_numpy(dtype=float)
+        r_arr = pd.to_numeric(df_eligible['relative_entropy'], errors='coerce').to_numpy(dtype=float)
+        joint_entropy_mask = np.isfinite(e_arr) & np.isfinite(r_arr)
+
     rows = []
+    low_b_warned = False
+    selective_warned = False
 
     for m in metrics:
-        if m not in stats_bootstrap.columns:
+        if m not in stats_df.columns:
+            continue
+
+        # Relative entropy is structurally undefined for single-class (k=1) models.
+        if m == 'relative_entropy' and ncomp <= 1:
             continue
 
         if m == 'entropy':
-            theta_hat = fitted_estimator.entropy(X)
+            theta_hat = float(fitted_estimator.entropy(X))
         elif m == 'relative_entropy':
-            ncomp = fitted_estimator.n_components
-            n = X.shape[0]
-            ent = fitted_estimator.entropy(X)
-            theta_hat = (
-                1 - ent / (n * np.log(ncomp)) if ncomp > 1 else np.nan
-            )
+            ent = float(fitted_estimator.entropy(X))
+            theta_hat = float(1.0 - ent / (n_samples * np.log(ncomp)))
         elif m == 'BIC':
-            theta_hat = fitted_estimator.bic(X)
+            theta_hat = float(fitted_estimator.bic(X))
         elif m == 'AIC':
-            theta_hat = fitted_estimator.aic(X)
+            theta_hat = float(fitted_estimator.aic(X))
+        elif m == 'LL':
+            theta_hat = float(fitted_estimator.score(X) * n_samples)
         else:
-            method = getattr(fitted_estimator, m.lower(), None)
-            if method is None:
+            metric_fn = getattr(fitted_estimator, m.lower(), None)
+            if metric_fn is None:
                 continue
-            theta_hat = method(X)
+            theta_hat = float(metric_fn(X))
 
-        theta_star = np.sort(stats_bootstrap[m].dropna().values)
-        n_rep_valid = len(theta_star)
-        if n_rep_valid < 2:
-            continue
+        raw_vals = pd.to_numeric(df_eligible[m], errors='coerce').to_numpy(dtype=float)
+        if m in ('entropy', 'relative_entropy') and joint_entropy_mask is not None:
+            valid_mask = joint_entropy_mask
+        else:
+            valid_mask = np.isfinite(raw_vals)
 
-        n_below = np.sum(theta_star < theta_hat)
-        bias_prop = n_below / n_rep_valid
-        bias_prop = min(max(bias_prop, 1e-6), 1 - 1e-6)
-        z0 = norm.ppf(bias_prop)
+        valid_vals = raw_vals[valid_mask]
+        n_valid = int(len(valid_vals))
+        # Count non-finite values ONLY among eligible rows (avoids double-counting non-converged rows)
+        n_non_finite = int(n_eligible - n_valid)
+        valid_rate = float(n_valid / n_requested) if n_requested > 0 else 0.0
 
-        za_low = norm.ppf(alpha / 2)
-        za_high = norm.ppf(1 - alpha / 2)
+        if n_non_finite > 0:
+            warnings.warn(
+                f"[LCA Bootstrap CI] k={ncomp}, metric='{m}': excluded "
+                f"{n_non_finite} non-finite (NaN/Inf) value(s) from "
+                f"{n_eligible} eligible converged replicates "
+                f"(n_valid={n_valid}/{n_requested}, valid_rate={valid_rate:.1%}).",
+                UserWarning,
+                stacklevel=2,
+            )
 
-        phi_low = norm.cdf(2 * z0 + za_low)
-        phi_high = norm.cdf(2 * z0 + za_high)
+        if n_requested < 2 or n_valid < effective_min_valid:
+            warnings.warn(
+                f"[LCA Bootstrap CI] Insufficient valid replicates for k={ncomp}, "
+                f"metric='{m}': n_valid={n_valid}/{n_requested} "
+                f"(valid_rate={valid_rate:.1%}, minimum required={effective_min_valid} "
+                f"under min_valid_rate={min_valid_rate_f:.2f}; "
+                f"n_failed={n_failed}, n_non_converged={n_non_converged}, "
+                f"n_non_finite={n_non_finite}). "
+                f"Returning NaN interval bounds instead of fabricating limits.",
+                UserWarning,
+                stacklevel=2,
+            )
+            ci_low = float('nan')
+            ci_high = float('nan')
+            ci_defined = False
+            ci_quality = 'undefined'
+        else:
+            ci_low = float(
+                np.quantile(valid_vals, alpha_f / 2.0, method=quantile_method)
+            )
+            ci_high = float(
+                np.quantile(valid_vals, 1.0 - alpha_f / 2.0, method=quantile_method)
+            )
+            ci_defined = bool(np.isfinite(ci_low) and np.isfinite(ci_high))
 
-        idx_low = max(0, min(n_rep_valid - 1, int(np.floor(phi_low * n_rep_valid))))
-        idx_high = max(0, min(n_rep_valid - 1, int(np.ceil(phi_high * n_rep_valid))))
+            if not ci_defined:
+                ci_quality = 'undefined'
+            else:
+                is_low_b = (
+                    (n_valid < tail_min_valid)
+                    or (n_requested < adequate_min_valid and n_valid < adequate_min_valid)
+                )
+                is_selective_failure = valid_rate < 0.90
+
+                if is_low_b and is_selective_failure:
+                    ci_quality = 'low_b_and_selective_failure'
+                elif is_low_b:
+                    ci_quality = 'low_b_exploratory'
+                elif is_selective_failure:
+                    ci_quality = 'caution_selective_failure'
+                elif n_valid >= adequate_min_valid and valid_rate >= 0.90:
+                    ci_quality = 'adequate_replication'
+                else:
+                    # E.g., n_requested >= 100 and valid_rate >= 0.90, but exclusions
+                    # lowered n_valid just below adequate_min_valid (e.g. 95/100).
+                    ci_quality = 'caution_selective_failure'
+
+                if is_low_b and not low_b_warned:
+                    low_b_warned = True
+                    warnings.warn(
+                        f"[LCA Bootstrap CI] k={ncomp}: low-B exploratory percentile "
+                        f"interval (n_valid={n_valid}/{n_requested}, "
+                        f"alpha={alpha_f:g}; dependable tail estimation requires "
+                        f"n_valid >= {tail_min_valid} and operational adequacy "
+                        f"requires n_valid >= {adequate_min_valid}).",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                if (is_selective_failure or ci_quality == 'caution_selective_failure') and not selective_warned:
+                    selective_warned = True
+                    warnings.warn(
+                        f"[LCA Bootstrap CI] k={ncomp}: selective-failure caution "
+                        f"(n_valid={n_valid}/{n_requested}, valid_rate={valid_rate:.1%} < 90%; "
+                        f"n_failed={n_failed}, n_non_converged={n_non_converged}, "
+                        f"n_non_finite={n_non_finite}). Interpret percentile bounds with caution.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
 
         rows.append({
             'metric': m,
-            'theta_hat': float(theta_hat),
-            'z0': float(z0),
-            'ci_low': float(theta_star[idx_low]),
-            'ci_high': float(theta_star[idx_high]),
+            'theta_hat': theta_hat,
+            'z0': float('nan'),
+            'ci_low': ci_low,
+            'ci_high': ci_high,
+            'ci_method': 'percentile',
+            'alpha': alpha_f,
+            'quantile_method': quantile_method,
+            'n_requested': int(n_requested),
+            'n_succeeded': int(n_succeeded),
+            'n_failed': int(n_failed),
+            'n_non_converged': int(n_non_converged),
+            'n_non_finite': int(n_non_finite),
+            'n_valid': n_valid,
+            'valid_rate': valid_rate,
+            'ci_defined': ci_defined,
+            'ci_quality': ci_quality,
         })
 
-    return pd.DataFrame(rows)
+    out_df = pd.DataFrame(rows, columns=schema_cols)
+    out_df.attrs['ci_method'] = 'percentile'
+    out_df.attrs['alpha'] = alpha_f
+    out_df.attrs['quantile_method'] = quantile_method
+    out_df.attrs['require_converged'] = bool(require_converged)
+    out_df.attrs['min_valid_replicates'] = effective_min_valid
+    out_df.attrs['min_valid_rate'] = min_valid_rate_f
+    out_df.attrs['n_requested'] = int(n_requested)
+    out_df.attrs['n_succeeded'] = int(n_succeeded)
+    out_df.attrs['n_failed'] = int(n_failed)
+    out_df.attrs['n_non_converged'] = int(n_non_converged)
+    return out_df
 
 
 def bootstrap_selection_rate(
