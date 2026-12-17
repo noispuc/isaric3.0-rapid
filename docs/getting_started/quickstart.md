@@ -1,4 +1,6 @@
-#  Quickstart Guide
+# Quickstart Guide
+
+> **Legacy API Notice:** The code snippets below reference the obsolete pre-v0.2.0 `RAPID_PipelineFactory` interface (and legacy plot keys such as `roc_curve`). For working **RAPID v0.2.0** installation and executable Logistic, Survival, and LCA examples using `isaric.RAPID.create()`, see the repository `README.md` and `CONTRACT.md`.
 
 The **RAPID Pipeline** is designed as a **modular and extensible structure** for implementing various statistical and machine learning models for clinical research.
 

@@ -286,70 +286,84 @@ def bootstrap_lrt_lca(
     max_iter: int = 500
 ):
     """
-    Bootstrapped Likelihood Ratio Test for LCA (k vs k-1).
+    Deprecated wrapper for Bootstrapped Likelihood Ratio Test for LCA (k vs k-1).
 
-    Uses StepMix's bootstrapped_likelihood_ratio_test: fits k-1 as the
-    null model, generates n_bootstraps samples under H0, fits k in each,
-    and compares the observed LRT statistic against the bootstrap
-    distribution.
+    .. deprecated:: 0.2.0
+        StepMix 3.0.0 removed ``stepmix.bootstrapped_likelihood_ratio_test``.
+        This helper now fits ``k - 1`` and ``k`` StepMix models and delegates to
+        RAPID's paired-H0 :func:`bootstrap_lrt_stepmix`. Call
+        ``bootstrap_lrt_stepmix(null_model, alt_model, X, ...)`` or
+        ``RAPID.create(..., model="lca").fit(bootstrap=True)`` directly.
 
     Args:
-        X: Binary matrix (n_samples, n_features).
-        n_components: Number of components under the alternative (k).
-        n_bootstraps: Number of bootstrap samples (default 100).
+        X: Binary indicator matrix (n_samples, n_features).
+        n_components: Number of components under the alternative (k >= 2).
+        n_bootstraps: Number of bootstrap samples under H0 (default 100).
         measurement: StepMix measurement type (default "bernoulli").
         random_state: Seed for reproducibility.
         n_init: Number of random initializations.
         max_iter: Maximum EM iterations.
 
     Returns:
-        Dictionary with:
-        - 'lrt_statistic': observed LRT statistic
-        - 'p_value': bootstrapped p-value
-        - 'n_components': k tested
-        - 'n_bootstraps': number of bootstraps
+        Dictionary with ``lrt_statistic``, ``p_value``, ``n_components``,
+        ``n_bootstraps``, ``n_valid``, and ``blrt_details``.
     """
-    try:
-        from stepmix import bootstrapped_likelihood_ratio_test
-    except ImportError:
-        return {
-            'error': 'stepmix.bootstrapped_likelihood_ratio_test not available',
-            'n_components': n_components,
-        }
+    import warnings
 
-    try:
-        result = bootstrapped_likelihood_ratio_test(
-            n_components=n_components,
-            measurement=measurement,
-            X=X,
-            n_bootstraps=n_bootstraps,
-            random_state=random_state,
-            n_init=n_init,
-            max_iter=max_iter,
+    warnings.warn(
+        "bootstrap_lrt_lca() is deprecated and delegates to RAPID's paired-H0 "
+        "bootstrap_lrt_stepmix() for StepMix >= 3.0 compatibility. Call "
+        "bootstrap_lrt_stepmix(null_model, alt_model, X, ...) or "
+        "RAPID.create(..., model='lca').fit(bootstrap=True) directly.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+
+    if isinstance(n_components, bool) or not isinstance(n_components, (int, np.integer)) or int(n_components) < 2:
+        raise ValueError(
+            f"n_components must be an integer >= 2 for k vs k-1 BLRT. Received: {n_components!r}"
         )
+    k = int(n_components)
 
-        if hasattr(result, 'pvalue'):
-            p_value = float(result.pvalue)
-            lrt_stat = float(result.likelihood_ratio) if hasattr(result, 'likelihood_ratio') else None
-        elif isinstance(result, dict):
-            p_value = float(result.get('pvalue', result.get('p_value', np.nan)))
-            lrt_stat = float(result.get('likelihood_ratio', result.get('lrt_stat', np.nan)))
-        else:
-            p_value = np.nan
-            lrt_stat = np.nan
+    from stepmix.stepmix import StepMix
 
-        return {
-            'lrt_statistic': lrt_stat,
-            'p_value': p_value,
-            'n_components': n_components,
-            'n_bootstraps': n_bootstraps,
-        }
+    X_arr = X.values if hasattr(X, "values") else np.asarray(X)
+    null_model = StepMix(
+        n_components=k - 1,
+        measurement=measurement,
+        n_init=n_init,
+        max_iter=max_iter,
+        random_state=random_state,
+        verbose=0,
+        progress_bar=0,
+    ).fit(X_arr)
+    alt_model = StepMix(
+        n_components=k,
+        measurement=measurement,
+        n_init=n_init,
+        max_iter=max_iter,
+        random_state=random_state,
+        verbose=0,
+        progress_bar=0,
+    ).fit(X_arr)
 
-    except Exception as e:
-        return {
-            'error': str(e),
-            'n_components': n_components,
-        }
+    blrt_res = bootstrap_lrt_stepmix(
+        null_model=null_model,
+        alt_model=alt_model,
+        X=X_arr,
+        n_bootstrap=n_bootstraps,
+        random_state=random_state,
+        return_details=True,
+    )
+
+    return {
+        'lrt_statistic': float(blrt_res['lr_observed']),
+        'p_value': float(blrt_res['p_value']),
+        'n_components': k,
+        'n_bootstraps': int(n_bootstraps),
+        'n_valid': int(blrt_res['n_valid']),
+        'blrt_details': blrt_res,
+    }
 
 
 def _make_seed_sequence(random_state: Optional[Any]) -> np.random.SeedSequence:

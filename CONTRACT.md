@@ -1,237 +1,143 @@
-# CONTRACT.md - RAPID Pipeline Contract
+# CONTRACT.md — RAPID Pipeline Contract (v0.2.0)
 
-**Version:** 1.0  
-**Last Updated:** 2025-07-20  
-**Status:** Approved  
+- **Package:** `isaric` v`0.2.0`
+- **Status:** Active v0.2.0 Interface Contract
+- **Authoritative Reference:** `src/isaric/rapid.py`
+
+> **Migration Note:** Pre-v0.2.0 documentation under `docs/quick_guide/`, `docs/user_guide/`, and `docs/examples/` references an obsolete `RAPID_PipelineFactory` / `RAPID_Pipeline` API that no longer exists. Use the `RAPID` class contract below.
 
 ---
 
 ## 1. Overview
 
-This document defines the official contract for the **ISARIC RAPID** (Reusable Analytical Pipelines for Infectious Diseases) Python package. It establishes the interface between users and the package, ensuring consistency, reproducibility, and alignment with the **ISARIC ARC standard** and **CDISC** regulatory requirements.
+This document defines the public contract for **ISARIC RAPID** (Reusable Analytical Pipelines for Infectious Diseases). Every analytical family implements a consistent lifecycle:
 
-### 1.1 What is RAPID?
+`RAPID.create()` -> `model.fit()` -> `model.summary()` -> `model.validation()` -> `model.decide()` -> `model.report()` / `model.save()`
 
-RAPID is a modular analytical framework that implements a 6-step methodology for clinical research on infectious diseases. Each RAPID pipeline is designed to solve specific research questions using data collected through ISARIC ARC-type CRFs.
+### 1.1 Package Structure
 
-### 1.2 Design Philosophy
-
-- **Reproducibility:** Every analysis follows the same contract
-- **Transparency:** All steps are documented and traceable
-- **Flexibility:** Users can skip optional steps
-- **Regulatory Alignment:** Compatible with CDISC and ARC standards
-
----
-
-## 2. Architecture Overview
-
-### 2.1 Package Structure
+```text
 src/isaric/
-├── init.py
-├── rapid.py # RAPID class (abstract contract)
-├── datacleaning/ # Step 1: Data Cleaning
-├── preprocessing/ # Step 2: Data Preprocessing
-├── modeling/ # Step 3: Modelling
-├── modelevaluation/ # Step 4: Model Evaluation
-├── validation/ # Step 5: Validation
-└── visualization/ # Step 6: Visualization
-
-
-### 2.2 The 6-Step RAPID Methodology
-
-| Step | Phase | Description |
-|:----:|-------|-------------|
-| 1 | Data Cleaning | Removing errors and inconsistencies in raw data |
-| 2 | Data Preprocessing | Preparing data for modelling and analysis |
-| 3 | Modelling | Applying statistical or machine learning methods |
-| 4 | Model Evaluation | Assessing performance and robustness |
-| 5 | Validation | Confirming findings and assessing generalisability |
-| 6 | Visualization | Presenting results for interpretation |
+├── __init__.py          # Public exports (__all__)
+├── rapid.py             # RAPID abstract base class & shared reporting/persistence
+├── datacleaning/        # Step 1: Clean class & cleaning helpers
+├── preprocessing/       # Step 2: Preprocess class & preprocessing helpers
+├── modeling/            # Step 3: regression.py, survival.py, clustering.py, treebased.py, predictive.py, descriptive.py
+├── modelevaluation/     # Step 4: metrics.py, assumptions.py, calibration.py, bootstrap.py, gridsearch.py, crossvalidation.py, traintest.py
+├── validation/          # Step 5: external.py, sensitivity.py, subgroup.py, netprofit.py
+└── visualization/       # Step 6: forestplots.py, lineplots.py, survivalcurves.py, barplots.py, heatmaps.py, sankey.py, upsetplots.py
+```
 
 ---
 
-## 3. Contract Interface
+## 2. Public Interface Summary
 
-### 3.1 Functions and Methods
-
-| Function/Method | Type | Mandatory? | Methodology Step | CDISC Standard | Description |
-|-----------------|------|:----------:|:----------------:|:--------------:|-------------|
-| `clean()` | Standalone function | ❌ | 1. Data Cleaning | SDTM | Remove errors and inconsistencies |
-| `preprocess()` | Standalone function | ❌ | 2. Data Preprocessing | SDTM | Transformations, encoding, imputation |
-| `RAPID.create()` | Class method | ✅ | ARC Transformation | SDTM → ADaM | Convert data to ISARIC ARC dataclass |
-| `model.fit()` | Class method | ✅ | 3. Modelling (✅)<br>4. Evaluation (✅)<br>5. Validation (❌) | ADaM | Train model + metrics + optional validation |
-| `model.summary()` | Class method | ✅ | 6. Visualization (❌) | TFLs | Display result tables + optional plots |
-| `model.report()` | Class method | ❌ | 6. Visualization | Define.xml + TFLs | Export final immutable report |
-| `save()` | Standalone function | ❌ | - | - | Persist model for re-execution |
-| `load()` | Standalone function | ❌ | - | - | Load persisted model |
-
-✅ = Mandatory | ❌ = Optional
+| Entry Point | Kind | Required | Returns | Notes |
+|---|---|:---:|---|---|
+| `Clean(...).execute(df)` | Class (`datacleaning`) | Optional | `DataFrame` | Step 1 data cleaning (class API; no standalone `clean()` function) |
+| `Preprocess(...).execute(df)` | Class (`preprocessing`) | Optional | `DataFrame` | Step 2 preprocessing (class API; no standalone `preprocess()` function) |
+| `RAPID.create(data, model, **params)` | `@classmethod` | Yes | `RAPID` subclass | Instantiates `logistic`, `glm`, `survival`, `lca`, `kmeans`, `decision_tree`, `random_forest`, `xgboost`, `lightgbm`, `catboost`, `lasso`, `ridge`, `elastic_net`, `svm`, `logistic_l2`, or `descriptive` |
+| `model.fit(...)` | Instance method | Yes | `self` (`RAPID`) | Fits model, computes metrics, optional assumptions/calibration/CV/bootstrap |
+| `model.summary(...)` | Instance method | Optional | `None` | Prints tables (`table_format="full" \| "short"`) and displays plots |
+| `model.validation(...)` | Instance method | Optional | `Dict` | External validation, sensitivity, subgroups, net benefit (never refits model) |
+| `model.decide(...)` | Instance method | Optional | `self` (`RAPID`) | Records formal selection decision (and `k` for LCA) for `report()` and `save()` |
+| `model.report(models=None, format=None)` | Instance method | Optional | `None` | Exports `["pdf"]` (default), `"csv"`, and/or `"png"` with timestamped filenames in CWD |
+| `model.save()` | Instance method | Optional | `self` (`RAPID`) | Writes `<model_id>-<timestamp>.rapid` ZIP (`metadata.json` strict RFC 8259 JSON + `model.pkl`) in CWD |
+| `load()` / `RAPID.load()` | Not implemented | N/A | N/A | **Not yet implemented in v0.2.0.** Archives can be inspected with `zipfile`, `json`, and `pickle`. |
 
 ---
 
-## 4. Method Signatures
+## 3. Exact v0.2.0 Method Signatures
 
-### 4.1 `clean()`
-
+### 3.1 `RAPID.create()`
 ```python
-def clean(
-    data: DataFrame,
-    remove_duplicates: bool = False,
-    handle_missing: Optional[str] = None,
-    remove_zero_variance: bool = False,
-    harmonise_units: bool = False,
-    **kwargs
-) -> DataFrame
+@classmethod
+def create(cls, data: pd.DataFrame, model: str, **params) -> "RAPID": ...
 ```
+Key model-family parameters:
+- **Logistic (`model="logistic"`):** `dependent_var`, `independent_vars`, `formula=None`, `link="logit"`, `labels=None`
+- **GLM (`model="glm"`):** `dependent_var`, `independent_vars`, `formula=None`, `family="gaussian"`, `link="identity"`, `labels=None`
+- **Survival (`model="survival"`):** `duration_var="AVAL"`, `event_var=None`, `censoring_var=None`, `independent_vars=None`, `formula=None`, `avalu_var="AVALU"`, `penalizer=0.1`, `target_time=None`, `labels=None`, `group_var=None`
+- **LCA (`model="lca"`):** `measurement_vars=None`, `n_clusters=3`, `n_init=5`, `max_iter=500`, `random_seed=42`, `outcome=None`
 
-### 4.2 preprocess()
+### 3.2 `model.fit()`
 ```python
-def preprocess(
-    data: DataFrame,
-    imputation: Optional[Dict] = None,
-    scaling: Optional[str] = None,
-    encoding: Optional[str] = None,
-    feature_selection: Optional[str] = None,
-    collinearity: bool = False,
-    data_splitting: Optional[Dict] = None,
-    temporal_encoding: bool = False,
-    **kwargs
-) -> DataFrame
-```
-
-### 4.3 RAPID.create()
-```python
-class RAPID:
-    @abstractmethod
-    def create(
-        cls,
-        data: DataFrame,
-        model: str,
-        **model_params
-    ) -> "RAPID"
-```
-
-### 4.4 model.fit()
-```python
-@abstractmethod
 def fit(
     self,
-    validation: Optional[Dict] = None,
-    **kwargs
-) -> "RAPID"
+    metrics: Optional[List[str]] = None,
+    cross_validation: bool = False,
+    k_folds: int = 5,
+    repetitions: int = 1,
+    calibration: bool = False,
+    assumptions: Optional[bool] = None,       # Default True for Survival, False otherwise
+    train_test: bool = False,
+    test_size: Optional[float] = None,
+    grid_search: bool = False,
+    param_grid: Optional[Dict] = None,
+    selection_metric: str = "auto",
+    bootstrap: bool = False,
+    bootstrap_type: str = "auto",             # Non-LCA regression/survival default: bias_corrected; LCA always uses parametric Type 7 percentile CI
+    n_iterations: Optional[int] = None,       # Default 100 for LCA, 1000 for other families
+    balancing: Optional[str] = None,
+    threshold: float = 0.5,
+    recalibrate: bool = False,
+    recalibrate_on: str = "train",
+) -> "RAPID": ...
 ```
 
-### 4.5 model.summary()
+### 3.3 `model.summary()`
 ```python
-@abstractmethod
 def summary(
     self,
-    plots: Optional[List[str]] = None,
-    table_format: str = "rich",
-    **kwargs
-) -> None
+    table_format: str = "full",               # "full" or "short"
+    plots: Optional[List[str]] = None,        # None = family defaults; [] = suppress plots
+    compare: Optional[List["RAPID"]] = None,
+    reorder: Optional[Dict] = None,
+    k: Optional[int] = None,                  # LCA exploratory inspection only (never mutates fitted_model)
+) -> None: ...
 ```
 
-### 4.6 model.report()
+Supported plot keys by core family:
+- **Logistic:** `forest_plot`, `confusion_matrix`, `calibration_curve`, `binned_residuals`, `cooks_distance` (defaults: `binned_residuals`, `cooks_distance`)
+- **Survival:** `forest_plot`, `survival_curve`, `compare_survival_curves` (when `group_var` set), `schoenfeld_residuals`, `martingale_residuals`, `deviance_residuals`, `log_minus_log`, `cox_snell_residuals`, `dfbeta`, `brier_score`, `roc_time_dependent`, `calibration_plot` (default: `compare_survival_curves` or `survival_curve`)
+- **LCA:** `information_criteria`, `ll_curve`, `entropy_curve`, `relative_entropy_curve`, `radar_plot`, `profile_heatmap`, `cluster_distribution`, `crosstab` (when `outcome` set), plus `bootstrap_metrics_ic`, `bootstrap_metrics_entropy`, `selection_rate` (when `bootstrap=True`)
+
+### 3.4 `model.validation()`
 ```python
-@abstractmethod
+def validation(
+    self,
+    external_data: Optional[pd.DataFrame] = None,
+    sensitivity: bool = False,
+    subgroups: Optional[List[str]] = None,
+    net_benefit: bool = False,
+    times: Optional[np.ndarray] = None,           # Survival IPCW Brier/IBS time grid
+    censoring_source: Optional[str] = None,       # Survival: "external" or "training"
+) -> Dict: ...
+```
+
+### 3.5 `model.decide()`, `model.report()`, and `model.save()`
+```python
+def decide(
+    self,
+    selected: bool = True,
+    reason: Optional[str] = None,
+    k: Optional[int] = None,
+    notes: Optional[str] = None,
+) -> "RAPID": ...
+
 def report(
     self,
-    format: str = "pdf",
-    filename: Optional[str] = None,
-    **kwargs
-) -> None
-```
+    models: Optional[List["RAPID"]] = None,       # Instance method: call model.report(models=[...])
+    format: Optional[List[str]] = None,           # Default ["pdf"]; options: "pdf", "csv", "png"
+) -> None: ...
 
-### 4.7 save() and load()
-```python
-def save(model: RAPID, filename: str) -> None
-def load(filename: str) -> RAPID
+def save(self) -> "RAPID": ...                    # Auto-named <model_id>-<timestamp>.rapid in CWD
 ```
 
 ---
 
-## 5. Usage Flow
+## 4. Persistence Contract (`.rapid` Archive)
 
-### 5.1 Flow Diagram
-```mermaid
-graph TB
-    A["RAW DATA"] --> B{"CLEAN AND<br/>READY?"}
-    
-    B -->|"YES"| D["SKIP CLEANING"]
-    B -->|"NO"| C1["clean() - Step 1"]
-    C1 --> C2["preprocess() - Step 2"]
-    C2 --> D
-    
-    D --> E["RAPID.create() - Convert to ARC format"]
-    E --> F["model.fit() - Steps 3,4,5"]
-    
-    F --> G{"SAVE<br/>MODEL?"}
-    
-    G -->|"YES"| H["save(model)"]
-    G -->|"NO"| I["model.summary() - Step 6"]
-    
-    H --> J["Re-execute fit()<br/>with new parameters"]
-    J --> F
-    
-    I --> K["model.report() - Final immutable report"]
-```
-
-### 5.2 Complete Usage
-```python
-from isaric import RAPID, clean, preprocess
-
-# Step 1: Data Cleaning (optional)
-df_clean = clean(
-    data=df_raw,
-    remove_duplicates=True,
-    handle_missing="mean",
-    remove_zero_variance=True
-)
-
-# Step 2: Data Preprocessing (optional)
-df_processed = preprocess(
-    data=df_clean,
-    imputation={"method": "mice", "n": 5},
-    scaling="standardize",
-    encoding="onehot"
-)
-
-# Step 3-5: Create, Fit (with validation)
-model = RAPID.create(
-    data=df_processed,
-    model="survival",
-    duration_var="time",
-    event_var="event",
-    independent_vars=["age", "sex", "bmi"]
-)
-
-model.fit(
-    validation={
-        "method": "bootstrap",
-        "n_iterations": 500
-    }
-)
-
-# Step 6: Summary and Report
-model.summary(plots=["forest_plot", "roc_curve"])
-model.report(format="pdf", filename="analysis_report.pdf")
-```
----
-
-10. Version History
-Version	Date	Changes
-1.0	2025-07-20	Initial contract approved
-
----
-
-## ✅ CONTRACT.md Criado
-
-Este documento é a **referência oficial** para toda a implementação. Ele define:
-
-- ✅ Arquitetura do pacote
-- ✅ Interface pública (métodos e funções)
-- ✅ Assinaturas de cada método
-- ✅ Regras de validação e comparação
-- ✅ Alinhamento com CDISC e ARC
-- ✅ Diagrama de fluxo
+- `model.save()` creates a ZIP archive `<model_id>-<timestamp>.rapid` containing:
+  - `metadata.json`: Strict RFC 8259 JSON (`allow_nan=False`; non-finite floats such as `NaN` or `Inf` serialize as `null`) recording `model_id`, `model_type`, `rapid_version`, `python_version`, `library_versions`, `key_metrics`, `validation_log`, `decision`, and (for LCA) `reference_k`, `selected_k`, `serialized_model_k`, `serialized_model_role`, and `decision_status`.
+  - `model.pkl`: Pickled fitted underlying estimator (`StepMix`, `GLMResultsWrapper`, `CoxPHFitter`, etc.). Note: `model.pkl` stores the fitted estimator only (not the full `RAPID` wrapper or `formulaic` model spec).

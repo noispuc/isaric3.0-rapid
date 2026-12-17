@@ -1,5 +1,7 @@
 # ISARIC Reusable Analytical Pipelines for Infectious Diseases (RAPID)
 
+> **Documentation Notice (`v0.2.0`):** Several quick-guide, user-guide, and example notebook pages in this MkDocs site still reference a pre-v0.2.0 `RAPID_PipelineFactory` interface. For the current v0.2.0 `RAPID.create()` / `.fit()` / `.summary()` / `.validation()` / `.decide()` / `.report()` / `.save()` API and executable examples, refer to the repository [README.md](https://github.com/noispuc/isaric3.0-rapid/blob/main/README.md), `CONTRACT.md`, and [docs/lca_validation.md](lca_validation.md).
+
 ## RAPID Methodology: Reusable Analytical Pipelines for Infectious Diseases
 
 Welcome to the official documentation for the **RAPID Methodology** (Reusable Analytical Pipelines for Infectious Diseases).
@@ -10,9 +12,8 @@ Our core objective is to ensure that analyses are **Reproducible, Transparent, E
 
 ---
 
-##  The RAPID Methodology Flow
+## The RAPID Methodology Flow
 The RAPID methodology transforms a clinical research question and a curated dataset into a transparent and validated analysis with clinical relevance.
-Here's the updated Mermaid block — just replace the existing one:
 
 ```mermaid
 graph LR
