@@ -1108,6 +1108,7 @@ class Survival(RAPID):
                 duration_var=self.duration_var,
                 event_var=self.event_var,
                 target_time=self.target_time,
+                evaluation_type="apparent",
             )
         except Exception as e:
             warnings.warn(f"Calibration failed: {e}")
@@ -1567,7 +1568,7 @@ class Survival(RAPID):
         )
 
     def _calibration_plot(self, backend="plotly"):
-        """Calibration plot for Cox at target_time."""
+        """Grouped Kaplan-Meier apparent calibration plot for Cox at target_time."""
         from isaric.visualization.survivalcurves import calibration_plot
         from isaric.modelevaluation.calibration import survival_calibration
 
@@ -1577,10 +1578,18 @@ class Survival(RAPID):
             duration_var=self.duration_var,
             event_var=self.event_var,
             target_time=self.target_time,
+            evaluation_type="apparent",
         )
         return calibration_plot(
-            predicted_survival=data['predicted_survival'],
-            observed_survival=data['observed_survival'],
-            target_time=self.target_time,
+            predicted_survival=data['predicted'],
+            observed_survival=data['observed'],
+            target_time=data['target_time'],
             backend=backend,
+            observed_ci_lower=data['ci_lower'],
+            observed_ci_upper=data['ci_upper'],
+            group_sizes=data['group_sizes'],
+            scale=data['scale'],
+            evaluation_type=data['evaluation_type'],
+            n_groups_requested=data['n_groups_requested'],
+            time_unit=getattr(self, 'time_unit', None),
         )

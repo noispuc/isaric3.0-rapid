@@ -1440,33 +1440,154 @@ def calibration_plot(
     title: Optional[str] = None,
     height: int = 500,
     width: int = 700,
-    backend: str = "plotly"
+    backend: str = "plotly",
+    observed_ci_lower: Optional[np.ndarray] = None,
+    observed_ci_upper: Optional[np.ndarray] = None,
+    group_sizes: Optional[np.ndarray] = None,
+    scale: str = "survival",
+    evaluation_type: str = "apparent",
+    n_groups_requested: Optional[int] = None,
+    time_unit: Optional[str] = None,
 ):
     """
-    Generate a calibration plot for survival models.
+    Generate a horizon-specific grouped Kaplan-Meier calibration plot for survival models.
 
-    Compares predicted survival probabilities with observed
-    Kaplan-Meier estimates at the target time.
+    Compares group mean predicted survival probabilities ``S(t* | X_i)`` (or
+    event risks ``1 - S(t* | X_i)`` when ``scale="risk"``) against within-group
+    observed Kaplan-Meier estimates at ``target_time`` alongside the 45-degree
+    perfect-calibration reference line.
+
+    Error bars are drawn only for groups with finite Kaplan-Meier confidence
+    interval bounds; undefined intervals are never fabricated.
 
     Args:
-        predicted_survival: Array of predicted survival probabilities.
-        observed_survival: Array of observed survival probabilities.
-        target_time: Target time point.
-        title: Plot title (default: auto-generated).
+        predicted_survival: 1D array of group mean predicted survival probabilities
+            (or event risks when ``scale="risk"``).
+        observed_survival: 1D array of within-group observed Kaplan-Meier survival
+            probabilities (or event risks when ``scale="risk"``).
+        target_time: Horizon time point ``t*``.
+        title: Plot title (default: auto-generated with horizon, evaluation type,
+            and number of estimated groups).
         height: Figure height in pixels.
         width: Figure width in pixels.
-        backend: "plotly" or "matplotlib".
+        backend: ``"plotly"`` or ``"matplotlib"``.
+        observed_ci_lower: Optional 1D array of lower KM CI bounds on active scale.
+        observed_ci_upper: Optional 1D array of upper KM CI bounds on active scale.
+        group_sizes: Optional 1D array of effective group sample sizes.
+        scale: ``"survival"`` (default) or ``"risk"``.
+        evaluation_type: ``"apparent"`` (default) or ``"external"``.
+        n_groups_requested: Optional requested group count for subtitle/context.
+        time_unit: Optional time unit label (e.g. ``"days"``).
 
     Returns:
         Plotly Figure or Matplotlib Figure.
     """
+    if scale not in ("survival", "risk"):
+        raise ValueError(f"scale must be 'survival' or 'risk'. Received: {scale!r}")
+    if evaluation_type not in ("apparent", "external"):
+        raise ValueError(
+            f"evaluation_type must be 'apparent' or 'external'. Received: {evaluation_type!r}"
+        )
+
+    pred_arr = np.asarray(predicted_survival, dtype=float).ravel()
+    obs_arr = np.asarray(observed_survival, dtype=float).ravel()
+    if len(pred_arr) == 0 or len(pred_arr) != len(obs_arr):
+        raise ValueError(
+            "predicted_survival and observed_survival must be non-empty 1D arrays "
+            "of equal length."
+        )
+    valid_mask = np.isfinite(pred_arr) & np.isfinite(obs_arr)
+    if not np.any(valid_mask):
+        raise ValueError(
+            "No finite calibration points available to plot."
+        )
+
+    pred_arr = pred_arr[valid_mask]
+    obs_arr = obs_arr[valid_mask]
+
+    ci_lo_arr = (
+        np.asarray(observed_ci_lower, dtype=float).ravel()[valid_mask]
+        if observed_ci_lower is not None
+        else None
+    )
+    ci_hi_arr = (
+        np.asarray(observed_ci_upper, dtype=float).ravel()[valid_mask]
+        if observed_ci_upper is not None
+        else None
+    )
+    sizes_arr = (
+        np.asarray(group_sizes, dtype=int).ravel()[valid_mask]
+        if group_sizes is not None
+        else None
+    )
+
+    # Sort points ascending along the horizontal axis for clean curve rendering
+    order = np.argsort(pred_arr)
+    pred_arr = pred_arr[order]
+    obs_arr = obs_arr[order]
+    if ci_lo_arr is not None:
+        ci_lo_arr = ci_lo_arr[order]
+    if ci_hi_arr is not None:
+        ci_hi_arr = ci_hi_arr[order]
+    if sizes_arr is not None:
+        sizes_arr = sizes_arr[order]
+
+    n_est = len(pred_arr)
+    eval_label = "Apparent (Training)" if evaluation_type == "apparent" else "External Validation"
+    unit_clean = (
+        str(time_unit).strip()
+        if time_unit is not None and str(time_unit).strip() and str(time_unit).strip().lower() != "time"
+        else ""
+    )
+    unit_suffix = f" {unit_clean}" if unit_clean else ""
+    t_lbl = _format_brier_time(target_time)
+    if n_groups_requested is not None and int(n_groups_requested) != n_est:
+        grp_lbl = f"{n_est}/{int(n_groups_requested)} Groups"
+    else:
+        grp_lbl = f"{n_est} Group{'s' if n_est != 1 else ''}"
+
     if title is None:
-        title = f"Calibration at t={target_time}"
+        scale_lbl = "Survival" if scale == "survival" else "Event Risk"
+        title = (
+            f"{scale_lbl} Calibration at t={t_lbl}{unit_suffix} "
+            f"({eval_label}, {grp_lbl})"
+        )
+
+    if scale == "survival":
+        xaxis_title = f"Mean Predicted Survival S(t={t_lbl}{unit_suffix})"
+        yaxis_title = f"Observed Kaplan-Meier Survival S(t={t_lbl}{unit_suffix})"
+    else:
+        xaxis_title = f"Mean Predicted Event Risk 1 - S(t={t_lbl}{unit_suffix})"
+        yaxis_title = f"Observed Kaplan-Meier Event Risk 1 - S(t={t_lbl}{unit_suffix})"
 
     if backend == "plotly":
-        return _calibration_plotly(predicted_survival, observed_survival, target_time, title, height, width)
+        return _calibration_plotly(
+            pred_arr,
+            obs_arr,
+            target_time,
+            title,
+            height,
+            width,
+            observed_ci_lower=ci_lo_arr,
+            observed_ci_upper=ci_hi_arr,
+            group_sizes=sizes_arr,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+        )
     elif backend == "matplotlib":
-        return _calibration_matplotlib(predicted_survival, observed_survival, target_time, title, height, width)
+        return _calibration_matplotlib(
+            pred_arr,
+            obs_arr,
+            target_time,
+            title,
+            height,
+            width,
+            observed_ci_lower=ci_lo_arr,
+            observed_ci_upper=ci_hi_arr,
+            group_sizes=sizes_arr,
+            xaxis_title=xaxis_title,
+            yaxis_title=yaxis_title,
+        )
     else:
         raise ValueError(f"backend must be 'plotly' or 'matplotlib'. Received: {backend}")
 
@@ -1702,32 +1823,96 @@ def _roc_time_dependent_plotly(fpr, tpr, auc, target_time, title, height, width)
     return fig
 
 
-def _calibration_plotly(predicted_survival, observed_survival, target_time, title, height, width):
-    """Build Plotly calibration plot for survival."""
+def _calibration_plotly(
+    predicted_survival,
+    observed_survival,
+    target_time,
+    title,
+    height,
+    width,
+    observed_ci_lower=None,
+    observed_ci_upper=None,
+    group_sizes=None,
+    xaxis_title="Mean Predicted Survival",
+    yaxis_title="Observed Kaplan-Meier Survival",
+):
+    """Build Plotly grouped Kaplan-Meier calibration plot for survival."""
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=predicted_survival, y=observed_survival,
-        mode='markers',
-        marker=dict(color='#2a9d8f', size=8, opacity=0.6),
-        name='Patients',
-        hovertemplate='Predicted: %{x:.3f}<br>Observed: %{y:.3f}<extra></extra>'
-    ))
-    # Diagonal reference
+
+    # Diagonal reference (only genuinely comparable grouped scales)
     fig.add_trace(go.Scatter(
         x=[0, 1], y=[0, 1],
         mode='lines',
-        line=dict(color='gray', width=1, dash='dash'),
-        name='Perfect calibration',
+        line=dict(color='gray', width=1.2, dash='dash'),
+        name='Perfect calibration (y = x)',
         hoverinfo='skip'
     ))
+
+    error_y = None
+    if observed_ci_lower is not None and observed_ci_upper is not None:
+        err_plus = np.where(
+            np.isfinite(observed_ci_upper),
+            np.maximum(0.0, observed_ci_upper - observed_survival),
+            np.nan,
+        )
+        err_minus = np.where(
+            np.isfinite(observed_ci_lower),
+            np.maximum(0.0, observed_survival - observed_ci_lower),
+            np.nan,
+        )
+        if np.any(np.isfinite(err_plus) & np.isfinite(err_minus)):
+            error_y = dict(
+                type='data',
+                symmetric=False,
+                array=err_plus,
+                arrayminus=err_minus,
+                color='#2a9d8f',
+                thickness=1.5,
+                width=5,
+            )
+
+    hover_texts = []
+    for i in range(len(predicted_survival)):
+        parts = [
+            f"Group {i + 1}",
+            f"Mean Predicted: {predicted_survival[i]:.3f}",
+            f"Observed (KM): {observed_survival[i]:.3f}",
+        ]
+        if (
+            observed_ci_lower is not None
+            and observed_ci_upper is not None
+            and np.isfinite(observed_ci_lower[i])
+            and np.isfinite(observed_ci_upper[i])
+        ):
+            parts.append(
+                f"KM CI: [{observed_ci_lower[i]:.3f}, {observed_ci_upper[i]:.3f}]"
+            )
+        if group_sizes is not None:
+            parts.append(f"Group n: {int(group_sizes[i])}")
+        hover_texts.append("<br>".join(parts))
+
+    mode = 'lines+markers' if len(predicted_survival) >= 2 else 'markers'
+    fig.add_trace(go.Scatter(
+        x=predicted_survival,
+        y=observed_survival,
+        mode=mode,
+        line=dict(color='#2a9d8f', width=2),
+        marker=dict(color='#2a9d8f', size=9),
+        error_y=error_y,
+        name='Grouped KM Observed vs Predicted',
+        text=hover_texts,
+        hovertemplate='%{text}<extra></extra>',
+    ))
+
     fig.update_layout(
         title=title,
-        xaxis_title="Predicted Survival",
-        yaxis_title="Observed Survival (KM)",
-        xaxis_range=[0, 1],
-        yaxis_range=[0, 1],
-        height=height, width=width,
-        template='plotly_white'
+        xaxis_title=xaxis_title,
+        yaxis_title=yaxis_title,
+        xaxis_range=[-0.02, 1.02],
+        yaxis_range=[-0.02, 1.02],
+        height=height,
+        width=width,
+        template='plotly_white',
     )
     return fig
 
@@ -1829,17 +2014,78 @@ def _roc_time_dependent_matplotlib(fpr, tpr, auc, target_time, title, height, wi
     return fig
 
 
-def _calibration_matplotlib(predicted_survival, observed_survival, target_time, title, height, width):
-    """Build Matplotlib calibration plot for survival."""
-    fig, ax = plt.subplots(figsize=(width/100, height/100))
-    ax.scatter(predicted_survival, observed_survival, color='#2a9d8f', s=40, alpha=0.6, label='Patients')
-    ax.plot([0, 1], [0, 1], color='gray', linestyle='--', linewidth=1, label='Perfect calibration')
-    ax.set_xlabel("Predicted Survival")
-    ax.set_ylabel("Observed Survival (KM)")
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.set_title(title)
-    ax.legend()
+def _calibration_matplotlib(
+    predicted_survival,
+    observed_survival,
+    target_time,
+    title,
+    height,
+    width,
+    observed_ci_lower=None,
+    observed_ci_upper=None,
+    group_sizes=None,
+    xaxis_title="Mean Predicted Survival",
+    yaxis_title="Observed Kaplan-Meier Survival",
+):
+    """Build Matplotlib grouped Kaplan-Meier calibration plot for survival."""
+    fig, ax = plt.subplots(figsize=(width / 100.0, height / 100.0))
+    ax.plot(
+        [0, 1], [0, 1],
+        color='gray', linestyle='--', linewidth=1.2,
+        label='Perfect calibration (y = x)',
+    )
+
+    if len(predicted_survival) >= 2:
+        ax.plot(
+            predicted_survival,
+            observed_survival,
+            color='#2a9d8f',
+            linewidth=2,
+            marker='o',
+            markersize=6,
+            label='Grouped KM Observed vs Predicted',
+        )
+    else:
+        ax.scatter(
+            predicted_survival,
+            observed_survival,
+            color='#2a9d8f',
+            s=45,
+            label='Grouped KM Observed vs Predicted',
+        )
+
+    if observed_ci_lower is not None and observed_ci_upper is not None:
+        finite_ci = np.isfinite(observed_ci_lower) & np.isfinite(observed_ci_upper)
+        if np.any(finite_ci):
+            err_lo = np.maximum(0.0, observed_survival[finite_ci] - observed_ci_lower[finite_ci])
+            err_hi = np.maximum(0.0, observed_ci_upper[finite_ci] - observed_survival[finite_ci])
+            ax.errorbar(
+                predicted_survival[finite_ci],
+                observed_survival[finite_ci],
+                yerr=[err_lo, err_hi],
+                fmt='none',
+                ecolor='#2a9d8f',
+                elinewidth=1.4,
+                capsize=4,
+            )
+
+    if group_sizes is not None:
+        for x_val, y_val, n_val in zip(predicted_survival, observed_survival, group_sizes):
+            ax.annotate(
+                f"n={int(n_val)}",
+                (x_val, y_val),
+                textcoords="offset points",
+                xytext=(6, -10),
+                fontsize=7.5,
+                color='#333333',
+            )
+
+    ax.set_xlabel(xaxis_title)
+    ax.set_ylabel(yaxis_title)
+    ax.set_xlim(-0.02, 1.02)
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_title(title, fontsize=10)
+    ax.legend(fontsize=8.5)
     ax.grid(alpha=0.3)
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)

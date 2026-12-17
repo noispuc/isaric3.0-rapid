@@ -17,9 +17,13 @@ import pytest
 
 
 def test_original_reference_notebook_is_preserved(repo_root: Path):
-    """Ensure RAPIDv0_2_0_LCA_Clustering_sampleSINAN.ipynb exists and keeps its outputs."""
+    """Ensure optional gitignored local reference notebook keeps its outputs when present."""
     orig_path = repo_root / "RAPIDv0_2_0_LCA_Clustering_sampleSINAN.ipynb"
-    assert orig_path.exists()
+    if not orig_path.exists():
+        pytest.skip(
+            "Optional gitignored local reference notebook "
+            "'RAPIDv0_2_0_LCA_Clustering_sampleSINAN.ipynb' is not present in this checkout."
+        )
 
     nb = nbformat.read(orig_path, as_version=4)
     code_cells = [c for c in nb.cells if c.cell_type == "code"]
@@ -55,13 +59,31 @@ def test_adapted_local_notebook_structure_and_conventions(repo_root: Path):
         assert cell.get("outputs") == [], f"Code cell {idx} should not have saved outputs on disk"
 
 
-def test_adapted_local_notebook_executes_via_nbclient(repo_root: Path, monkeypatch):
+def test_adapted_local_notebook_executes_via_nbclient(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch,
+):
     """Execute notebooks/validation/lca_development_local.ipynb in-memory via nbclient."""
     nb_path = repo_root / "notebooks" / "validation" / "lca_development_local.ipynb"
     nb = nbformat.read(nb_path, as_version=4)
 
+    isolated_out = tmp_path / "lca_notebook_outputs"
+    legacy_artifact_dir = (
+        repo_root / "artifacts" / "lca_baseline" / "notebook_outputs" / "lca08_e2e"
+    )
+    legacy_snapshot_before = (
+        sorted(
+            (p.name, p.stat().st_mtime_ns, p.stat().st_size)
+            for p in legacy_artifact_dir.iterdir()
+        )
+        if legacy_artifact_dir.exists()
+        else None
+    )
+
     monkeypatch.setenv("RAPID_LCA_FAST_TEST", "1")
     monkeypatch.setenv("RAPID_LCA_FORCE_SYNTHETIC", "1")
+    monkeypatch.setenv("RAPID_LCA_NOTEBOOK_OUTPUT_DIR", str(isolated_out))
 
     client = nbclient.NotebookClient(
         nb,
@@ -83,3 +105,17 @@ def test_adapted_local_notebook_executes_via_nbclient(repo_root: Path, monkeypat
     assert "model_no_bootstrap treinado" in all_stdout
     assert "model_bootstrap treinado" in all_stdout
     assert "Independência confirmada: model_no_bootstrap permaneceu intacto" in all_stdout
+
+    # Verify outputs were written strictly into tmp_path, never into historical baselines
+    assert isolated_out.exists()
+    assert len(list(isolated_out.glob("*.pdf"))) >= 1
+    assert len(list(isolated_out.glob("*.csv"))) >= 1
+    legacy_snapshot_after = (
+        sorted(
+            (p.name, p.stat().st_mtime_ns, p.stat().st_size)
+            for p in legacy_artifact_dir.iterdir()
+        )
+        if legacy_artifact_dir.exists()
+        else None
+    )
+    assert legacy_snapshot_after == legacy_snapshot_before

@@ -18,7 +18,7 @@ Techniques:
 
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from sklearn.metrics import brier_score_loss
 from scipy import stats
 from sklearn.calibration import calibration_curve as sklearn_calibration_curve
@@ -243,47 +243,533 @@ def predicted_vs_observed(
     }
 
 
+class SurvivalCalibrationError(ValueError):
+    """
+    Raised when horizon-specific grouped Kaplan-Meier survival calibration
+    cannot be computed meaningfully (e.g., N < 2, zero total observed events,
+    unsupported follow-up horizon, non-finite/out-of-range predictions, or no
+    groups with supported Kaplan-Meier estimates).
+
+    Subclasses ValueError so callers catching ValueError continue to work
+    while pipeline callers can distinguish expected support limitations from
+    programming errors.
+    """
+
+
+def _assign_calibration_groups(
+    pred_surv: np.ndarray,
+    n_groups: int,
+    min_group_size: int,
+) -> List[np.ndarray]:
+    """
+    Partition predicted survival probabilities into ordered non-overlapping
+    risk/survival groups without splitting identical predictions across groups
+    and respecting ``min_group_size`` for every formed group.
+    """
+    n_samples = len(pred_surv)
+    unique_vals = np.unique(pred_surv)
+    n_unique = len(unique_vals)
+    max_groups = min(int(n_groups), n_samples // int(min_group_size), n_unique)
+
+    if max_groups < 1:
+        raise SurvivalCalibrationError(
+            f"Insufficient sample size (N={n_samples}) to form even a single "
+            f"calibration group of size >= {min_group_size}."
+        )
+
+    if max_groups == 1:
+        return [np.arange(n_samples, dtype=int)]
+
+    if n_unique <= max_groups:
+        # Group directly by exact unique sorted predictions; merge smallest
+        # adjacent groups if any discrete stratum has fewer than min_group_size.
+        groups = [np.where(pred_surv == u)[0] for u in unique_vals]
+        while len(groups) > 1 and min(len(g) for g in groups) < min_group_size:
+            smallest_idx = int(np.argmin([len(g) for g in groups]))
+            if smallest_idx == 0:
+                merge_with = 1
+            elif smallest_idx == len(groups) - 1:
+                merge_with = smallest_idx - 1
+            else:
+                left_size = len(groups[smallest_idx - 1])
+                right_size = len(groups[smallest_idx + 1])
+                merge_with = smallest_idx - 1 if left_size <= right_size else smallest_idx + 1
+            lo_idx, hi_idx = sorted((smallest_idx, merge_with))
+            merged = np.concatenate([groups[lo_idx], groups[hi_idx]])
+            groups = groups[:lo_idx] + [merged] + groups[hi_idx + 1:]
+        return groups
+
+    # Continuous / many-valued predictions: use quantile cuts, stepping down q
+    # if ties cause any bin to fall below min_group_size.
+    for q in range(max_groups, 1, -1):
+        codes = pd.qcut(pred_surv, q=q, labels=False, duplicates="drop")
+        unique_codes = sorted(np.unique(codes))
+        groups = [np.where(codes == c)[0] for c in unique_codes]
+        if len(groups) >= 2 and all(len(g) >= min_group_size for g in groups):
+            return groups
+
+    return [np.arange(n_samples, dtype=int)]
+
+
+def _evaluate_km_ci(kmf, target_time: float) -> Tuple[float, float]:
+    """
+    Evaluate KaplanMeierFitter confidence interval bounds at ``target_time``
+    via right-continuous step lookup (never calling ``predict()`` / ``squeeze()``).
+    """
+    ci_df = getattr(kmf, "confidence_interval_", None)
+    if not isinstance(ci_df, pd.DataFrame) or ci_df.empty or ci_df.shape[1] < 2:
+        return (np.nan, np.nan)
+    c_times = ci_df.index.to_numpy(dtype=float)
+    lo_vals = ci_df.iloc[:, 0].to_numpy(dtype=float)
+    hi_vals = ci_df.iloc[:, 1].to_numpy(dtype=float)
+    idx = int(np.searchsorted(c_times, float(target_time), side="right")) - 1
+    if idx < 0:
+        return (1.0, 1.0)
+    idx = min(idx, len(c_times) - 1)
+    lo, hi = float(lo_vals[idx]), float(hi_vals[idx])
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        return (np.nan, np.nan)
+    return (lo, hi)
+
+
 def survival_calibration(
     fitted_model,
     model_data: pd.DataFrame,
     duration_var: str,
     event_var: str,
-    target_time: float
-) -> Dict[str, np.ndarray]:
+    target_time: float,
+    n_groups: int = 5,
+    min_group_size: int = 5,
+    scale: str = "survival",
+    evaluation_type: str = "apparent",
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
     """
-    Compute calibration for survival models at a specific time point.
+    Compute horizon-specific grouped Kaplan-Meier calibration for survival models.
 
-    Compares predicted survival probabilities with observed Kaplan-Meier
-    estimates at the given time point.
+    Computes each subject's predicted survival probability ``S(t* | X_i)`` at
+    ``target_time``, partitions subjects into ordered predicted-survival (or
+    risk) quantile groups, and computes the within-group Kaplan-Meier observed
+    survival probability ``S_KM(t*)`` (accounting for right censoring) for each
+    group. Compares each group's mean predicted survival against its observed
+    Kaplan-Meier survival (or converts both axes consistently to event risk
+    ``1 - S(t*)`` when ``scale="risk"``).
+
+    Safeguards:
+    - Never repeats a single unconditional cohort-wide KM scalar across subjects.
+    - Explicitly rejects ``N=0``, ``N=1``, insufficient sample sizes, zero-event
+      cohorts, non-positive/non-finite horizons, horizons beyond observed
+      follow-up, and non-finite or out-of-range predicted probabilities via
+      ``SurvivalCalibrationError``.
+    - Marks groups whose follow-up ends before ``target_time`` with residual
+      censoring (undefined KM at ``target_time``) as unsupported rather than
+      flat-extrapolating past the last censored observation.
+    - Leaves confidence intervals as ``NaN`` when Greenwood variance is
+      degenerate (e.g., zero events by ``target_time`` or boundary survival
+      ``0.0`` / ``1.0``) rather than fabricating intervals.
+    - Never mutates or refits ``fitted_model`` or ``model_data``.
 
     Args:
-        fitted_model: Fitted lifelines CoxPHFitter.
-        model_data: DataFrame used for fitting.
-        duration_var: Time-to-event column.
-        event_var: Event indicator column.
-        target_time: Time point for evaluation.
+        fitted_model: Fitted lifelines ``CoxPHFitter`` (or compatible estimator
+            implementing ``predict_survival_function(df, times=[...])``).
+        model_data: Evaluation DataFrame (training data for apparent calibration
+            or an independent dataset for external calibration).
+        duration_var: Time-to-event column name.
+        event_var: Binary event indicator column name (1=event, 0=censored).
+        target_time: Positive finite time horizon ``t*`` for calibration.
+        n_groups: Requested number of quantile groups (default 5, must be >= 2).
+        min_group_size: Minimum observations required per group (default 5,
+            must be >= 2).
+        scale: ``"survival"`` (default, compares ``S(t*)``) or ``"risk"``
+            (compares ``1 - S(t*)`` on both axes consistently).
+        evaluation_type: ``"apparent"`` (training data) or ``"external"``
+            (independent validation data).
+        alpha: Significance level for within-group KM confidence intervals
+            (default 0.05 for 95% CI).
 
     Returns:
-        Dictionary with 'predicted_survival' and 'observed_survival'.
+        Dictionary containing grouped calibration arrays (``predicted_survival``,
+        ``observed_survival``, ``observed_ci_lower``, ``observed_ci_upper``,
+        ``predicted_risk``, ``observed_risk``, ``predicted``, ``observed``,
+        ``ci_lower``, ``ci_upper``, ``group_sizes``, ``group_events``,
+        ``group_at_risk``), counts (``n_groups_requested``, ``n_groups_formed``,
+        ``n_groups_estimated``, ``n_groups_dropped``, ``n_samples``,
+        ``n_events_total``), metadata (``target_time``, ``scale``,
+        ``evaluation_type``, ``alpha``), summary errors
+        (``mean_abs_calibration_error``, ``max_abs_calibration_error``), and
+        full ``group_table`` DataFrame.
+
+    Raises:
+        ValueError: If parameter arguments (``n_groups``, ``min_group_size``,
+            ``scale``, ``evaluation_type``, ``alpha``) or input columns are invalid.
+        SurvivalCalibrationError: If calibration is statistically unsupported at
+            ``target_time`` or on the supplied dataset.
     """
     from lifelines import KaplanMeierFitter
 
-    # Predicted survival probabilities at target time
-    predicted_survival = fitted_model.predict_survival_function(
-        model_data, times=[target_time]
-    ).squeeze()
+    # ── Parameter validation ─────────────────────────────────────────────────
+    if (
+        isinstance(n_groups, bool)
+        or not isinstance(n_groups, (int, np.integer))
+        or int(n_groups) < 2
+    ):
+        raise ValueError(f"n_groups must be an integer >= 2. Received: {n_groups!r}")
+    n_groups = int(n_groups)
 
-    # Observed survival via Kaplan-Meier
-    kmf = KaplanMeierFitter()
-    kmf.fit(
-        model_data[duration_var],
-        event_observed=model_data[event_var]
+    if (
+        isinstance(min_group_size, bool)
+        or not isinstance(min_group_size, (int, np.integer))
+        or int(min_group_size) < 2
+    ):
+        raise ValueError(
+            f"min_group_size must be an integer >= 2. Received: {min_group_size!r}"
+        )
+    min_group_size = int(min_group_size)
+
+    if scale not in ("survival", "risk"):
+        raise ValueError(f"scale must be 'survival' or 'risk'. Received: {scale!r}")
+
+    if evaluation_type not in ("apparent", "external"):
+        raise ValueError(
+            f"evaluation_type must be 'apparent' or 'external'. "
+            f"Received: {evaluation_type!r}"
+        )
+
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float, np.floating, np.integer))
+        or not np.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(f"alpha must be a finite float in (0, 1). Received: {alpha!r}")
+    alpha = float(alpha)
+
+    if (
+        target_time is None
+        or isinstance(target_time, bool)
+        or not isinstance(target_time, (int, float, np.floating, np.integer))
+        or not np.isfinite(float(target_time))
+        or float(target_time) <= 0.0
+    ):
+        raise SurvivalCalibrationError(
+            f"target_time must be a finite positive number. Received: {target_time!r}"
+        )
+    target_time = float(target_time)
+
+    # ── Data validation (never mutates model_data) ───────────────────────────
+    if not isinstance(model_data, pd.DataFrame):
+        raise TypeError("model_data must be a pandas DataFrame.")
+    if model_data.empty:
+        raise SurvivalCalibrationError(
+            "Cannot compute survival calibration: dataset is empty (N=0)."
+        )
+
+    predictor_cols = _extract_cox_predictor_columns(
+        fitted_model, model_data, duration_var, event_var
     )
-    observed_survival = kmf.predict(target_time)
+    required_cols = list(dict.fromkeys([duration_var, event_var, *predictor_cols]))
+    missing_cols = [c for c in required_cols if c not in model_data.columns]
+    if missing_cols:
+        raise ValueError(
+            f"Calibration dataset is missing required column(s): {missing_cols}."
+        )
+
+    na_mask = model_data[required_cols].isna().any(axis=1)
+    if na_mask.any():
+        n_dropped = int(na_mask.sum())
+        cols_with_na = [c for c in required_cols if model_data[c].isna().any()]
+        warnings.warn(
+            f"Excluding {n_dropped} observation(s) with missing values in "
+            f"{cols_with_na} before computing survival calibration.",
+            UserWarning,
+            stacklevel=2,
+        )
+        clean_df = model_data.loc[~na_mask]
+    else:
+        clean_df = model_data
+
+    n_samples = len(clean_df)
+    if n_samples == 0:
+        raise SurvivalCalibrationError(
+            "Cannot compute survival calibration: no complete observations remain (N=0)."
+        )
+    if n_samples == 1:
+        raise SurvivalCalibrationError(
+            "Cannot compute grouped survival calibration with N=1 observation."
+        )
+    if n_samples < min_group_size:
+        raise SurvivalCalibrationError(
+            f"Cannot compute grouped survival calibration: N={n_samples} is "
+            f"smaller than min_group_size={min_group_size}."
+        )
+
+    try:
+        T = pd.to_numeric(clean_df[duration_var], errors="raise").to_numpy(dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Duration column '{duration_var}' must be numeric."
+        ) from exc
+    if not np.all(np.isfinite(T)):
+        raise ValueError(
+            f"Duration column '{duration_var}' contains non-finite values (NaN or Inf)."
+        )
+    if np.any(T < 0.0):
+        raise SurvivalCalibrationError(
+            f"Duration column '{duration_var}' contains negative follow-up times."
+        )
+
+    event_series = clean_df[event_var]
+    if pd.api.types.is_bool_dtype(event_series):
+        E = event_series.to_numpy(dtype=int)
+    else:
+        try:
+            E_float = pd.to_numeric(event_series, errors="raise").to_numpy(dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Event column '{event_var}' must contain binary values (0=censored, 1=event)."
+            ) from exc
+        if not np.all(np.isfinite(E_float)):
+            raise ValueError(f"Event column '{event_var}' contains non-finite values.")
+        unique_e = set(np.unique(E_float).tolist())
+        if not unique_e.issubset({0.0, 1.0}):
+            bad_e = sorted(unique_e - {0.0, 1.0})
+            raise ValueError(
+                f"Event column '{event_var}' must contain binary values (0=censored, 1=event). "
+                f"Found: {bad_e}."
+            )
+        E = E_float.astype(int)
+
+    # ── Follow-up & event support guards ─────────────────────────────────────
+    n_events_total = int(np.sum(E))
+    if n_events_total == 0:
+        raise SurvivalCalibrationError(
+            "Cannot compute survival calibration: dataset contains zero observed events."
+        )
+
+    max_followup = float(np.max(T))
+    if target_time > max_followup:
+        raise SurvivalCalibrationError(
+            f"target_time={target_time:g} exceeds maximum observed follow-up "
+            f"({max_followup:g}). Choose a horizon within supported follow-up."
+        )
+
+    n_at_risk_total = int(np.sum(T >= target_time))
+    if n_at_risk_total == 0:
+        raise SurvivalCalibrationError(
+            f"No individuals remain at risk at target_time={target_time:g}."
+        )
+
+    # ── Individual predicted survival S(t* | X_i) without squeezing ──────────
+    try:
+        S_mat = _predict_survival_matrix(
+            fitted_model, clean_df, np.array([target_time], dtype=float)
+        )
+    except ValueError as exc:
+        raise SurvivalCalibrationError(str(exc)) from exc
+    pred_surv = np.asarray(S_mat[0, :], dtype=float).ravel()
+
+    if len(pred_surv) != n_samples:
+        raise SurvivalCalibrationError(
+            f"Predicted survival length ({len(pred_surv)}) does not match "
+            f"dataset size ({n_samples})."
+        )
+    if not np.all(np.isfinite(pred_surv)):
+        raise SurvivalCalibrationError(
+            "Predicted survival probabilities contain non-finite values (NaN or Inf)."
+        )
+    if np.any(pred_surv < -1e-9) or np.any(pred_surv > 1.0 + 1e-9):
+        raise SurvivalCalibrationError(
+            f"Predicted survival probabilities must lie in [0, 1]. "
+            f"Observed range: [{float(np.min(pred_surv)):.4g}, {float(np.max(pred_surv)):.4g}]."
+        )
+    pred_surv = np.clip(pred_surv, 0.0, 1.0)
+
+    # ── Partition into ordered risk/survival groups ──────────────────────────
+    n_unique_pred = int(len(np.unique(pred_surv)))
+    groups = _assign_calibration_groups(pred_surv, n_groups, min_group_size)
+    n_groups_formed = len(groups)
+
+    if n_groups_formed < n_groups:
+        reason_parts = []
+        if n_unique_pred < n_groups:
+            reason_parts.append(f"only {n_unique_pred} unique predicted probability value(s)")
+        if n_samples // min_group_size < n_groups:
+            reason_parts.append(f"N={n_samples} with min_group_size={min_group_size}")
+        if not reason_parts:
+            reason_parts.append("tied predictions requiring bin merging")
+        warnings.warn(
+            f"Reduced survival calibration groups from {n_groups} to "
+            f"{n_groups_formed} due to {'; '.join(reason_parts)}.",
+            UserWarning,
+            stacklevel=2,
+        )
+    if n_groups_formed == 1:
+        warnings.warn(
+            "Only 1 calibration group could be formed (calibration-in-the-large only; "
+            "discrimination across risk strata cannot be assessed).",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    # ── Per-group Kaplan-Meier observed survival at target_time ──────────────
+    rows = []
+    for g_idx, member_pos in enumerate(groups, start=1):
+        T_g = T[member_pos]
+        E_g = E[member_pos]
+        p_g = pred_surv[member_pos]
+
+        n_g = int(len(member_pos))
+        pred_mean_g = float(np.mean(p_g))
+        pred_min_g = float(np.min(p_g))
+        pred_max_g = float(np.max(p_g))
+        n_events_g = int(np.sum((E_g == 1) & (T_g <= target_time)))
+        n_censored_g = int(np.sum((E_g == 0) & (T_g < target_time)))
+        n_at_risk_g = int(np.sum(T_g >= target_time))
+        max_followup_g = float(np.max(T_g))
+
+        kmf_g = KaplanMeierFitter(alpha=alpha)
+        kmf_g.fit(T_g, event_observed=E_g)
+
+        s_at_max = float(
+            _evaluate_km_survival(
+                kmf_g, np.array([max_followup_g], dtype=float), side="right"
+            )[0]
+        )
+        # KM at target_time is well-defined iff either follow-up reaches
+        # target_time (at least one subject observed >= target_time) OR all
+        # subjects experienced the event before target_time (S reached 0.0).
+        km_supported = bool((max_followup_g >= target_time) or (s_at_max == 0.0))
+
+        note = "ok"
+        if km_supported:
+            obs_surv_g = float(
+                _evaluate_km_survival(
+                    kmf_g, np.array([target_time], dtype=float), side="right"
+                )[0]
+            )
+            if not np.isfinite(obs_surv_g):
+                km_supported = False
+                obs_surv_g = np.nan
+                obs_ci_lo_g = np.nan
+                obs_ci_hi_g = np.nan
+                note = "undefined_km_non_finite"
+            elif n_events_g == 0:
+                obs_ci_lo_g = np.nan
+                obs_ci_hi_g = np.nan
+                note = "no_events_by_horizon_ci_undefined"
+            elif obs_surv_g <= 0.0 or obs_surv_g >= 1.0:
+                obs_ci_lo_g = np.nan
+                obs_ci_hi_g = np.nan
+                note = "boundary_survival_ci_undefined"
+            else:
+                obs_ci_lo_g, obs_ci_hi_g = _evaluate_km_ci(kmf_g, target_time)
+        else:
+            obs_surv_g = np.nan
+            obs_ci_lo_g = np.nan
+            obs_ci_hi_g = np.nan
+            note = "unsupported_horizon_exceeds_group_followup"
+            warnings.warn(
+                f"Calibration group {g_idx} (n={n_g}, mean predicted survival="
+                f"{pred_mean_g:.3f}) has no individuals at risk at target_time="
+                f"{target_time:g} (group max follow-up={max_followup_g:g} with "
+                f"residual censoring). Omitting undefined KM point rather than "
+                f"extrapolating.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        rows.append({
+            'group': g_idx,
+            'n': n_g,
+            'n_events_by_horizon': n_events_g,
+            'n_censored_before_horizon': n_censored_g,
+            'n_at_risk': n_at_risk_g,
+            'max_followup': max_followup_g,
+            'predicted_survival_mean': pred_mean_g,
+            'predicted_survival_min': pred_min_g,
+            'predicted_survival_max': pred_max_g,
+            'observed_survival': obs_surv_g,
+            'observed_ci_lower': obs_ci_lo_g,
+            'observed_ci_upper': obs_ci_hi_g,
+            'predicted_risk_mean': 1.0 - pred_mean_g,
+            'observed_risk': (1.0 - obs_surv_g) if np.isfinite(obs_surv_g) else np.nan,
+            'observed_risk_ci_lower': (
+                (1.0 - obs_ci_hi_g) if np.isfinite(obs_ci_hi_g) else np.nan
+            ),
+            'observed_risk_ci_upper': (
+                (1.0 - obs_ci_lo_g) if np.isfinite(obs_ci_lo_g) else np.nan
+            ),
+            'km_supported': km_supported,
+            'note': note,
+        })
+
+    group_table = pd.DataFrame(rows)
+    valid_df = group_table[group_table['km_supported']].copy()
+
+    n_groups_estimated = int(len(valid_df))
+    if n_groups_estimated == 0:
+        raise SurvivalCalibrationError(
+            f"No calibration groups have supported Kaplan-Meier estimates at "
+            f"target_time={target_time:g}. Heavy censoring or short follow-up "
+            f"prevents horizon-specific calibration."
+        )
+
+    valid_pred_surv = valid_df['predicted_survival_mean'].to_numpy(dtype=float)
+    valid_obs_surv = valid_df['observed_survival'].to_numpy(dtype=float)
+    valid_obs_ci_lo = valid_df['observed_ci_lower'].to_numpy(dtype=float)
+    valid_obs_ci_hi = valid_df['observed_ci_upper'].to_numpy(dtype=float)
+    valid_pred_risk = valid_df['predicted_risk_mean'].to_numpy(dtype=float)
+    valid_obs_risk = valid_df['observed_risk'].to_numpy(dtype=float)
+    valid_risk_ci_lo = valid_df['observed_risk_ci_lower'].to_numpy(dtype=float)
+    valid_risk_ci_hi = valid_df['observed_risk_ci_upper'].to_numpy(dtype=float)
+    valid_group_sizes = valid_df['n'].to_numpy(dtype=int)
+    valid_group_events = valid_df['n_events_by_horizon'].to_numpy(dtype=int)
+    valid_group_at_risk = valid_df['n_at_risk'].to_numpy(dtype=int)
+
+    if scale == "survival":
+        predicted_vals = valid_pred_surv
+        observed_vals = valid_obs_surv
+        ci_lo_vals = valid_obs_ci_lo
+        ci_hi_vals = valid_obs_ci_hi
+    else:
+        predicted_vals = valid_pred_risk
+        observed_vals = valid_obs_risk
+        ci_lo_vals = valid_risk_ci_lo
+        ci_hi_vals = valid_risk_ci_hi
+
+    abs_errors = np.abs(valid_pred_surv - valid_obs_surv)
+    mean_abs_error = float(np.average(abs_errors, weights=valid_group_sizes))
+    max_abs_error = float(np.max(abs_errors))
 
     return {
-        'predicted_survival': predicted_survival.values,
-        'observed_survival': np.repeat(observed_survival, len(predicted_survival))
+        'predicted_survival': valid_pred_surv,
+        'observed_survival': valid_obs_surv,
+        'observed_ci_lower': valid_obs_ci_lo,
+        'observed_ci_upper': valid_obs_ci_hi,
+        'predicted_risk': valid_pred_risk,
+        'observed_risk': valid_obs_risk,
+        'observed_risk_ci_lower': valid_risk_ci_lo,
+        'observed_risk_ci_upper': valid_risk_ci_hi,
+        'predicted': predicted_vals,
+        'observed': observed_vals,
+        'ci_lower': ci_lo_vals,
+        'ci_upper': ci_hi_vals,
+        'group_sizes': valid_group_sizes,
+        'group_events': valid_group_events,
+        'group_at_risk': valid_group_at_risk,
+        'n_groups_requested': n_groups,
+        'n_groups_formed': int(n_groups_formed),
+        'n_groups_estimated': n_groups_estimated,
+        'n_groups_dropped': int(n_groups_formed - n_groups_estimated),
+        'n_samples': int(n_samples),
+        'n_events_total': int(n_events_total),
+        'target_time': float(target_time),
+        'scale': scale,
+        'evaluation_type': evaluation_type,
+        'alpha': float(alpha),
+        'mean_abs_calibration_error': mean_abs_error,
+        'max_abs_calibration_error': max_abs_error,
+        'group_table': group_table,
     }
 
 

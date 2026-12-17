@@ -81,128 +81,294 @@ def confidence_interval(
     """
     Compute confidence interval from a bootstrap distribution.
 
-    Supports three non-parametric CI types. The "percentile" type
-    requires only the bootstrap values. "bias_corrected" and "bca"
-    additionally require the observed estimate. "bca" further requires
-    jackknife leave-one-out estimates for the acceleration factor.
+    Supports three non-parametric CI types following Efron (1987) and
+    Efron & Tibshirani (1993, Ch. 14):
+    - ``"percentile"``: Interpolated (Hyndman & Fan Type 7) quantile interval
+      ``[alpha/2, 1 - alpha/2]``.
+    - ``"bias_corrected"`` (BC): Adjusts quantile probabilities via the median
+      bias-correction factor ``z0 = Phi^{-1}(mean(boot < observed))``:
+      ``alpha_1 = Phi(2*z0 + z_{alpha/2})``, ``alpha_2 = Phi(2*z0 + z_{1-alpha/2})``.
+    - ``"bca"``: Bias-corrected and accelerated interval incorporating the
+      leave-one-out jackknife acceleration factor ``a``:
+      ``alpha_k = Phi(z0 + (z0 + z_k) / (1 - a * (z0 + z_k)))``.
+
+    Safeguards:
+    - Uses interpolated Type 7 quantiles (``np.quantile(..., method="linear")``)
+      across all methods rather than asymmetric discrete ``floor``/``ceil`` ranks.
+    - Excludes non-finite (``NaN`` / ``±Inf``) bootstrap and jackknife values
+      with an explicit ``UserWarning``.
+    - Returns ``(c, c)`` with a warning for legitimately constant distributions
+      when ``observed`` matches the constant value (or for percentile intervals).
+    - Never silently substitutes another method (e.g., percentile for BC, or BC
+      for BCa) and never clips extreme bias proportions to fabricate zero-width
+      intervals: returns ``(np.nan, np.nan)`` with an explicit ``UserWarning``
+      whenever the requested BC/BCa interval is mathematically undefined.
 
     Args:
         values: Array of bootstrap estimates (1D, length B).
-        alpha: Significance level (default 0.05 → 95% CI).
-        bootstrap_type: CI computation method.
-            - "percentile": Simple quantile-based [α/2, 1-α/2].
-            - "bias_corrected": BC correction via z0.
-            - "bca": BC + acceleration via jackknife (most accurate).
-            Default "percentile".
-        observed: Observed estimate from the original data. Required
-            for "bias_corrected" and "bca". If None and type requires
-            it, falls back to "percentile" with a warning.
-        jackknife_values: Leave-one-out estimates for BCa acceleration
-            factor (1D, length n). Required for "bca". If None and
-            type is "bca", falls back to "bias_corrected".
+        alpha: Significance level in ``(0, 1)`` (default 0.05 -> 95% CI).
+        bootstrap_type: CI computation method: ``"percentile"``,
+            ``"bias_corrected"``, or ``"bca"``. Default ``"percentile"``.
+        observed: Finite observed estimate from the original data. Required
+            for ``"bias_corrected"`` and ``"bca"``.
+        jackknife_values: Leave-one-out estimates for BCa acceleration factor
+            (1D, length n >= 2 with non-zero variance). Required for ``"bca"``.
 
     Returns:
-        Tuple of (lower_bound, upper_bound).
+        Tuple of ``(lower_bound, upper_bound)``, or ``(np.nan, np.nan)`` when
+        the requested interval is mathematically undefined.
 
     Raises:
-        ValueError: If alpha is invalid or bootstrap_type is unknown.
+        ValueError: If ``alpha`` is invalid or ``bootstrap_type`` is unknown.
     """
     import warnings
     from scipy.stats import norm
 
-    if not (0.0 < alpha < 1.0):
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, (int, float, np.floating, np.integer))
+        or not np.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
         raise ValueError(
-            f"alpha must be between 0.0 and 1.0. Received: {alpha}"
+            f"alpha must be a finite float between 0.0 and 1.0. Received: {alpha!r}"
         )
+    alpha = float(alpha)
 
     valid_types = {"percentile", "bias_corrected", "bca"}
     if bootstrap_type not in valid_types:
         raise ValueError(
-            f"bootstrap_type must be one of {valid_types}. "
-            f"Received: '{bootstrap_type}'"
+            f"bootstrap_type must be one of {sorted(valid_types)}. "
+            f"Received: {bootstrap_type!r}"
         )
 
-    values = np.asarray(values, dtype=float)
-    values = values[~np.isnan(values)]
-    B = len(values)
-
-    if B < 2:
-        return (np.nan, np.nan)
-
-    lower_pct = alpha / 2 * 100
-    upper_pct = (1 - alpha / 2) * 100
-
-    # ── Percentile ────────────────────────────────────────────────────────
-    if bootstrap_type == "percentile":
-        return (
-            float(np.percentile(values, lower_pct)),
-            float(np.percentile(values, upper_pct)),
-        )
-
-    # ── Bias-corrected (BC) and BCa — require observed ────────────────────
-    if observed is None:
+    raw_values = np.asarray(values, dtype=float).ravel()
+    finite_mask = np.isfinite(raw_values)
+    n_non_finite = int(np.sum(~finite_mask))
+    if n_non_finite > 0:
         warnings.warn(
-            f"bootstrap_type='{bootstrap_type}' requires observed estimate. "
-            f"Falling back to 'percentile'.",
+            f"Excluded {n_non_finite} non-finite (NaN/Inf) bootstrap replicate(s) "
+            f"before computing '{bootstrap_type}' confidence interval.",
             UserWarning,
             stacklevel=2,
         )
-        return (
-            float(np.percentile(values, lower_pct)),
-            float(np.percentile(values, upper_pct)),
+    clean_values = raw_values[finite_mask]
+    B = int(len(clean_values))
+
+    if B < 2:
+        warnings.warn(
+            f"Bootstrap distribution has fewer than 2 finite replicates (B={B}); "
+            f"'{bootstrap_type}' confidence interval is undefined. Returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    if B * (alpha / 2.0) < 1.0:
+        warnings.warn(
+            f"Small bootstrap replicate count (B={B}) for alpha={alpha:g} "
+            f"(B * alpha / 2 = {B * alpha / 2.0:.3g} < 1); tail quantiles may be unstable.",
+            UserWarning,
+            stacklevel=2,
         )
 
-    z_alpha_lo = norm.ppf(alpha / 2)
-    z_alpha_hi = norm.ppf(1 - alpha / 2)
+    is_constant = bool(np.ptp(clean_values) == 0.0)
 
-    prop_below = np.mean(values < observed)
-    prop_below = np.clip(prop_below, 1e-6, 1 - 1e-6)
-    z0 = norm.ppf(prop_below)
+    # ── Percentile ────────────────────────────────────────────────────────
+    if bootstrap_type == "percentile":
+        if is_constant:
+            c = float(clean_values[0])
+            warnings.warn(
+                f"Bootstrap distribution has zero variance (all B={B} finite "
+                f"replicates equal {c:g}); returning degenerate interval ({c:g}, {c:g}).",
+                UserWarning,
+                stacklevel=2,
+            )
+            return (c, c)
+        return (
+            float(np.quantile(clean_values, alpha / 2.0, method="linear")),
+            float(np.quantile(clean_values, 1.0 - alpha / 2.0, method="linear")),
+        )
+
+    # ── Bias-corrected (BC) and BCa — require finite observed ─────────────
+    if observed is None or isinstance(observed, bool):
+        warnings.warn(
+            f"bootstrap_type='{bootstrap_type}' requires a finite 'observed' "
+            f"estimate; returning (NaN, NaN) rather than silently substituting "
+            f"another method.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    try:
+        obs_val = float(observed)
+    except (TypeError, ValueError):
+        warnings.warn(
+            f"bootstrap_type='{bootstrap_type}' received non-numeric observed="
+            f"{observed!r}; returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    if not np.isfinite(obs_val):
+        warnings.warn(
+            f"bootstrap_type='{bootstrap_type}' received non-finite observed="
+            f"{obs_val}; returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    # Zero-variance (legitimately constant) bootstrap distribution
+    if is_constant:
+        c = float(clean_values[0])
+        if np.isclose(obs_val, c, rtol=0.0, atol=1e-12):
+            warnings.warn(
+                f"Bootstrap distribution has zero variance (all B={B} finite "
+                f"replicates equal observed={c:g}); returning degenerate interval "
+                f"({c:g}, {c:g}).",
+                UserWarning,
+                stacklevel=2,
+            )
+            return (c, c)
+        warnings.warn(
+            f"Bootstrap distribution is constant ({c:g}) while observed="
+            f"{obs_val:g} differs; '{bootstrap_type}' interval is mathematically "
+            f"undefined. Returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    # Bias-correction factor z0 = Phi^{-1}(P(boot < observed))
+    prop_below = float(np.mean(clean_values < obs_val))
+    if prop_below <= 0.0 or prop_below >= 1.0:
+        warnings.warn(
+            f"Extreme bias proportion (prop_below={prop_below:.4g} for "
+            f"observed={obs_val:g} across B={B} finite replicates): z0 is "
+            f"non-finite so '{bootstrap_type}' interval is mathematically "
+            f"undefined. Returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    z0 = float(norm.ppf(prop_below))
+    z_alpha_lo = float(norm.ppf(alpha / 2.0))
+    z_alpha_hi = float(norm.ppf(1.0 - alpha / 2.0))
 
     # ── Bias-corrected (BC) ───────────────────────────────────────────────
     if bootstrap_type == "bias_corrected":
-        phi_lo = norm.cdf(2 * z0 + z_alpha_lo)
-        phi_hi = norm.cdf(2 * z0 + z_alpha_hi)
-        idx_lo = int(np.clip(np.floor(phi_lo * B), 0, B - 1))
-        idx_hi = int(np.clip(np.ceil(phi_hi * B), 0, B - 1))
-        sorted_vals = np.sort(values)
-        return (float(sorted_vals[idx_lo]), float(sorted_vals[idx_hi]))
+        phi_lo = float(norm.cdf(2.0 * z0 + z_alpha_lo))
+        phi_hi = float(norm.cdf(2.0 * z0 + z_alpha_hi))
+        if not (
+            np.isfinite(phi_lo)
+            and np.isfinite(phi_hi)
+            and 0.0 < phi_lo < phi_hi < 1.0
+        ):
+            warnings.warn(
+                f"Bias-corrected adjusted percentile probabilities are invalid or "
+                f"underflowed/overflowed (phi_lo={phi_lo}, phi_hi={phi_hi}); "
+                f"returning (NaN, NaN).",
+                UserWarning,
+                stacklevel=2,
+            )
+            return (np.nan, np.nan)
+        return (
+            float(np.quantile(clean_values, phi_lo, method="linear")),
+            float(np.quantile(clean_values, phi_hi, method="linear")),
+        )
 
     # ── BCa ───────────────────────────────────────────────────────────────
     if jackknife_values is None:
         warnings.warn(
-            "bootstrap_type='bca' requires jackknife_values for acceleration. "
-            "Falling back to 'bias_corrected'.",
+            "bootstrap_type='bca' requires jackknife_values to compute "
+            "acceleration; returning (NaN, NaN) rather than silently substituting "
+            "another method.",
             UserWarning,
             stacklevel=2,
         )
-        phi_lo = norm.cdf(2 * z0 + z_alpha_lo)
-        phi_hi = norm.cdf(2 * z0 + z_alpha_hi)
-        idx_lo = int(np.clip(np.floor(phi_lo * B), 0, B - 1))
-        idx_hi = int(np.clip(np.ceil(phi_hi * B), 0, B - 1))
-        sorted_vals = np.sort(values)
-        return (float(sorted_vals[idx_lo]), float(sorted_vals[idx_hi]))
+        return (np.nan, np.nan)
 
-    jk = np.asarray(jackknife_values, dtype=float)
-    jk = jk[~np.isnan(jk)]
-    jk_mean = np.mean(jk)
+    jk_raw = np.asarray(jackknife_values, dtype=float).ravel()
+    jk_finite_mask = np.isfinite(jk_raw)
+    n_jk_non_finite = int(np.sum(~jk_finite_mask))
+    if n_jk_non_finite > 0:
+        warnings.warn(
+            f"Excluded {n_jk_non_finite} non-finite (NaN/Inf) jackknife value(s) "
+            f"before computing BCa acceleration.",
+            UserWarning,
+            stacklevel=2,
+        )
+    jk = jk_raw[jk_finite_mask]
+
+    if len(jk) < 2:
+        warnings.warn(
+            f"bootstrap_type='bca' requires at least 2 finite jackknife values "
+            f"(received {len(jk)}); acceleration is undefined. Returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    jk_mean = float(np.mean(jk))
     diff = jk_mean - jk
-    num = np.sum(diff ** 3)
-    den = np.sum(diff ** 2) ** 1.5
-    a = float(num / (6 * den)) if den > 0 else 0.0
+    sum_sq = float(np.sum(diff ** 2))
+    if not np.isfinite(sum_sq) or sum_sq <= 0.0:
+        warnings.warn(
+            "Jackknife estimates have zero variance; BCa acceleration 'a' is "
+            "mathematically undefined (0/0). Returning (NaN, NaN) rather than "
+            "silently substituting another method.",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
 
-    def _bca_phi(z_alpha):
-        denom = 1 - a * (z0 + z_alpha)
-        if abs(denom) < 1e-10:
-            return z_alpha
-        return norm.cdf(z0 + (z0 + z_alpha) / denom)
+    num = float(np.sum(diff ** 3))
+    den = 6.0 * (sum_sq ** 1.5)
+    a = num / den
+    if not np.isfinite(a):
+        warnings.warn(
+            "Computed BCa acceleration 'a' is non-finite; returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
 
-    phi_lo = _bca_phi(z_alpha_lo)
-    phi_hi = _bca_phi(z_alpha_hi)
-    idx_lo = int(np.clip(np.floor(phi_lo * B), 0, B - 1))
-    idx_hi = int(np.clip(np.ceil(phi_hi * B), 0, B - 1))
-    sorted_vals = np.sort(values)
-    return (float(sorted_vals[idx_lo]), float(sorted_vals[idx_hi]))
+    denom_lo = 1.0 - a * (z0 + z_alpha_lo)
+    denom_hi = 1.0 - a * (z0 + z_alpha_hi)
+    if denom_lo <= 1e-12 or denom_hi <= 1e-12:
+        warnings.warn(
+            f"BCa denominator 1 - a*(z0 + z_alpha) is non-positive or singular "
+            f"(denom_lo={denom_lo:.4g}, denom_hi={denom_hi:.4g}, a={a:.4g}, z0={z0:.4g}); "
+            f"BCa transformation is mathematically undefined. Returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    phi_lo = float(norm.cdf(z0 + (z0 + z_alpha_lo) / denom_lo))
+    phi_hi = float(norm.cdf(z0 + (z0 + z_alpha_hi) / denom_hi))
+    if not (
+        np.isfinite(phi_lo)
+        and np.isfinite(phi_hi)
+        and 0.0 < phi_lo < phi_hi < 1.0
+    ):
+        warnings.warn(
+            f"BCa adjusted percentile probabilities are invalid or "
+            f"underflowed/overflowed (phi_lo={phi_lo}, phi_hi={phi_hi}); "
+            f"returning (NaN, NaN).",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (np.nan, np.nan)
+
+    return (
+        float(np.quantile(clean_values, phi_lo, method="linear")),
+        float(np.quantile(clean_values, phi_hi, method="linear")),
+    )
 
 def bootstrap_metrics(
     model,
@@ -302,12 +468,13 @@ def bootstrap_metrics(
 
         bootstrap_values.append(value)
 
-    values = np.array(bootstrap_values)
+    values = np.array(bootstrap_values, dtype=float)
+    finite_vals = values[np.isfinite(values)]
     ci_lower, ci_upper = confidence_interval(values)
 
     return {
         'values': values,
-        'mean': float(np.mean(values)),
+        'mean': float(np.mean(finite_vals)) if len(finite_vals) > 0 else np.nan,
         'ci_lower': ci_lower,
         'ci_upper': ci_upper
     }
@@ -363,12 +530,13 @@ def bootstrap_c_index(
         c_idx = concordance_index(T_boot, -risk_boot, E_boot)
         bootstrap_values.append(c_idx)
 
-    values = np.array(bootstrap_values)
+    values = np.array(bootstrap_values, dtype=float)
+    finite_vals = values[np.isfinite(values)]
     ci_lower, ci_upper = confidence_interval(values)
 
     return {
         'values': values,
-        'mean': float(np.mean(values)),
+        'mean': float(np.mean(finite_vals)) if len(finite_vals) > 0 else np.nan,
         'ci_lower': ci_lower,
         'ci_upper': ci_upper
     }
@@ -479,8 +647,8 @@ def bootstrap_coefficients(
     # Build coefficient DataFrame
     rows = []
     for j, var in enumerate(variable_names):
-        boot_j = boot_estimates[:, j]
-        boot_j = boot_j[~np.isnan(boot_j)]
+        boot_j_raw = boot_estimates[:, j]
+        boot_j = boot_j_raw[np.isfinite(boot_j_raw)]
         obs_j  = float(observed[j])
         jk_j   = jackknife[:, j] if jackknife is not None else None
 
@@ -492,7 +660,7 @@ def bootstrap_coefficients(
             jackknife_values=jk_j,
         )
 
-        if len(boot_j) > 0 and not np.isnan(obs_j):
+        if len(boot_j) > 0 and np.isfinite(obs_j):
             p_val = float(np.mean(boot_j <= 0) if obs_j >= 0 else np.mean(boot_j >= 0)) * 2
             p_val = min(p_val, 1.0)
         else:
@@ -655,10 +823,10 @@ def bootstrap_hazard_ratios(
     # ── Build result DataFrame ────────────────────────────────────────────────
     rows = []
     for j, var in enumerate(_param_names):
-        boot_j    = boot_log_hrs[:, j]
-        boot_j    = boot_j[~np.isnan(boot_j)]
-        obs_log_j = float(observed_log_hr[j])
-        jk_j      = jackknife[:, j] if jackknife is not None else None
+        boot_j_raw = boot_log_hrs[:, j]
+        boot_j     = boot_j_raw[np.isfinite(boot_j_raw)]
+        obs_log_j  = float(observed_log_hr[j])
+        jk_j       = jackknife[:, j] if jackknife is not None else None
 
         ci_lo_log, ci_hi_log = confidence_interval(
             values=boot_j,
@@ -669,7 +837,7 @@ def bootstrap_hazard_ratios(
         )
 
         # Bootstrapped two-sided p-value on log-HR scale
-        if len(boot_j) > 0 and not np.isnan(obs_log_j):
+        if len(boot_j) > 0 and np.isfinite(obs_log_j):
             if obs_log_j >= 0:
                 p_val = float(np.mean(boot_j <= 0)) * 2
             else:
@@ -684,8 +852,8 @@ def bootstrap_hazard_ratios(
             'observed_log_hr':      obs_log_j,
             'bootstrap_mean_log_hr': float(np.mean(boot_j)) if len(boot_j) > 0 else np.nan,
             'bootstrap_se_log_hr':  float(np.std(boot_j, ddof=1)) if len(boot_j) > 1 else np.nan,
-            'hr_ci_lower':          float(np.exp(ci_lo_log)) if not np.isnan(ci_lo_log) else np.nan,
-            'hr_ci_upper':          float(np.exp(ci_hi_log)) if not np.isnan(ci_hi_log) else np.nan,
+            'hr_ci_lower':          float(np.exp(ci_lo_log)) if np.isfinite(ci_lo_log) else np.nan,
+            'hr_ci_upper':          float(np.exp(ci_hi_log)) if np.isfinite(ci_hi_log) else np.nan,
             'bootstrap_p_value':    p_val,
             'bootstrap_type':       bootstrap_type,
             'n_iterations':         n_iterations,
